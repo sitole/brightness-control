@@ -1,8 +1,8 @@
 //go:build darwin
 
-// Package hidspike publishes a virtual HID brightness device and logs what
-// macOS sends to it.
-package hidspike
+// A virtual HID brightness device: publish it, then log every report macOS
+// sends to it.
+package main
 
 /*
 #cgo LDFLAGS: -framework IOKit -framework CoreFoundation
@@ -16,8 +16,7 @@ import (
 	"unsafe"
 )
 
-// Run creates the device and blocks on the run loop.
-func Run() error {
+func runSpike() error {
 	if rc := C.spike_start(); rc != 0 {
 		return fmt.Errorf("IOHIDUserDeviceCreate failed: 0x%x", int32(rc))
 	}
