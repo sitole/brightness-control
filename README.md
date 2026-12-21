@@ -11,6 +11,19 @@ Written in Go with a small C cgo shim.
 3. macOS tracks brightness but cannot send it to the non-Apple panel. `brightd` reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
 4. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies the profile built for that panel.
 
+### Rendering and power
+
+The EDID override changes the identity of the same physical monitor. It does
+not create a second display for macOS to render.
+
+macOS handles the brightness slider and keys and stores the target brightness.
+While mirroring, `brightd` reads that target through DisplayServices about 10
+times per second and sends a DDC/CI write when the panel needs a new brightness
+value.
+
+Polling overhead has not been measured. Power use can still change if the
+override changes the selected refresh rate or HDR behavior.
+
 ## Supported panels
 
 Profiles are compiled into the binary and selected by the panel's own vendor and product codes. A panel with no profile is left native: it keeps working, without brightness.
