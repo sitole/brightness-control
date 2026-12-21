@@ -17,7 +17,8 @@ Profiles are compiled into the binary and selected by the panel's own vendor and
 
 - `10ac-a272-1-xdr.txt` — Dell S2725QC, Pro Display XDR identity.
 - `10ac-a272-2-lcd.txt` — Dell S2725QC, plain Apple panel identity, no timing overrides.
-- `10ac-a1ce-1-lcd.txt` — Dell S2722QC, all known product codes.
+- `10ac-a1ce-1-xdr.txt` — Dell S2722QC, all known product codes, Pro Display XDR identity.
+- `10ac-a1ce-2-lcd.txt` — Dell S2722QC, plain Apple panel identity. macOS accepts it and re-enumerates the panel, but grants no brightness control, so it is a fallback only.
 
 The profiles built for a panel are tried in file name order. When one does not give the panel a brightness control, it is dropped and the next is tried. When all fail, the override is removed and the panel is left native. A failed panel is remembered until the daemon restarts.
 

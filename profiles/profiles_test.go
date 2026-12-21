@@ -48,8 +48,11 @@ func TestForMatchesEveryRevisionOfAModel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("for %04x: %v", product, err)
 		}
-		if len(hit) != 1 {
+		if len(hit) != 2 {
 			t.Fatalf("%04x: got %d profiles", product, len(hit))
+		}
+		if hit[0].Target.Product != 0xae42 {
+			t.Fatalf("%04x: first profile is %s", product, hit[0].File)
 		}
 	}
 }
