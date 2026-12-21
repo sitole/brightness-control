@@ -15,6 +15,13 @@ build:
 spike:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(SPIKE) ./cmd/hidspike
+	codesign --force --sign - --identifier $(IDENTIFIER).spike $(SPIKE)
+
+# Same binary with the virtual-device entitlement. Ad-hoc signatures may not be
+# allowed to carry it, in which case the process is killed at launch.
+spike-ent:
+	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(SPIKE) ./cmd/hidspike
 	codesign --force --sign - --entitlements cmd/hidspike/hidspike.entitlements --identifier $(IDENTIFIER).spike $(SPIKE)
 	codesign -d --entitlements - $(SPIKE)
 
