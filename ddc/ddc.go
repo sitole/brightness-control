@@ -99,9 +99,9 @@ func Set(displayID uint32, vcp uint8, value uint16) error {
 	}
 }
 
-// EDID returns the raw EDID, first block plus one extension when present.
+// EDID returns the raw EDID, first block plus every announced extension.
 func EDID(displayID uint32) ([]byte, error) {
-	buf := make([]byte, 2*int(C.DDC_EDID_LEN))
+	buf := make([]byte, int(C.DDC_EDID_MAX))
 	n := int(C.ddc_edid(C.uint32_t(displayID), (*C.uint8_t)(&buf[0]), C.int(len(buf))))
 	switch {
 	case n > 0:
@@ -117,8 +117,8 @@ func EDID(displayID uint32) ([]byte, error) {
 
 // SetEDID makes macOS treat the panel as the passed EDID describes.
 func SetEDID(displayID uint32, edid []byte) error {
-	if len(edid) != 128 && len(edid) != 256 {
-		return errors.New("edid must be 128 or 256 bytes")
+	if len(edid) < 128 || len(edid) > 1024 || len(edid)%128 != 0 {
+		return errors.New("edid must be a multiple of 128 bytes, at most 1024")
 	}
 	switch rc := C.ddc_set_edid(C.uint32_t(displayID), (*C.uint8_t)(&edid[0]), C.int(len(edid))); rc {
 	case 0:

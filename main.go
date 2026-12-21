@@ -125,9 +125,10 @@ func run(command string, displayID uint32, control uint8, args []string) {
 func dumpEDID(displayID uint32) {
 	edid, err := ddc.EDID(displayID)
 	must(err)
-	if len(edid) != 128 && len(edid) != 256 {
+	if len(edid)%128 != 0 || len(edid) > 1024 {
 		fail("unexpected EDID length %d", len(edid))
 	}
+	fmt.Fprintf(os.Stderr, "%d bytes, %d blocks\n", len(edid), len(edid)/128)
 	for i := 0; i < len(edid); i += 16 {
 		fmt.Printf("% x\n", edid[i:i+16])
 	}
@@ -142,8 +143,8 @@ func applyEDID(displayID uint32, args []string) {
 
 	edid, err := parseHex(string(raw))
 	must(err)
-	if len(edid) != 128 && len(edid) != 256 {
-		fail("%s holds %d EDID bytes, want 128 or 256", args[1], len(edid))
+	if len(edid)%128 != 0 || len(edid) > 1024 {
+		fail("%s holds %d EDID bytes, want a multiple of 128", args[1], len(edid))
 	}
 
 	must(ddc.SetEDID(displayID, edid))

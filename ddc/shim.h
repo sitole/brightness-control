@@ -6,6 +6,7 @@
 
 #define DDC_MAX_DISPLAYS 8
 #define DDC_EDID_LEN 128
+#define DDC_EDID_MAX 1024
 
 #define DDC_VCP_LUMINANCE 0x10
 #define DDC_VCP_CONTRAST 0x12

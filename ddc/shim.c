@@ -346,8 +346,8 @@ int ddc_set(uint32_t display_id, uint8_t vcp, uint16_t value)
 	return ddc_write(service, s->chip_address, input_address, request, sizeof(request)) ? -1 : 0;
 }
 
-// ddc_edid reads the raw EDID, the first block plus one extension when the
-// block count says there is one. Returns the byte count.
+// ddc_edid reads the raw EDID, the first block plus every extension the block
+// count announces. Returns the byte count.
 int ddc_edid(uint32_t display_id, uint8_t *out, int max)
 {
 	slot *s = find_slot(display_id);
@@ -364,19 +364,20 @@ int ddc_edid(uint32_t display_id, uint8_t *out, int max)
 	if (!edid_valid(block))
 		return -2;
 
-	int len = DDC_EDID_LEN;
 	memcpy(out, block, DDC_EDID_LEN);
+	int len = DDC_EDID_LEN;
+	int count = block[0x7E];
 
-	if (max >= 2 * DDC_EDID_LEN && block[0x7E] > 0) {
-		if (IOAVServiceReadI2C(service, 0x50, 0x80, block, DDC_EDID_LEN) == 0) {
-			uint8_t sum = 0;
-			for (int i = 0; i < DDC_EDID_LEN; i++)
-				sum = (uint8_t)(sum + block[i]);
-			if (sum == 0) {
-				memcpy(out + DDC_EDID_LEN, block, DDC_EDID_LEN);
-				len = 2 * DDC_EDID_LEN;
-			}
-		}
+	for (int n = 1; n <= count && len + DDC_EDID_LEN <= max; n++) {
+		if (IOAVServiceReadI2C(service, 0x50, (uint32_t)(0x80 * n), block, DDC_EDID_LEN))
+			break;
+		uint8_t sum = 0;
+		for (int i = 0; i < DDC_EDID_LEN; i++)
+			sum = (uint8_t)(sum + block[i]);
+		if (sum != 0)
+			break;
+		memcpy(out + len, block, DDC_EDID_LEN);
+		len += DDC_EDID_LEN;
 	}
 	return len;
 }
@@ -387,7 +388,7 @@ int ddc_set_edid(uint32_t display_id, uint8_t *edid, int len)
 	slot *s = find_slot(display_id);
 	if (!s)
 		return -3;
-	if (len != DDC_EDID_LEN && len != 2 * DDC_EDID_LEN)
+	if (len < DDC_EDID_LEN || len > DDC_EDID_MAX || len % DDC_EDID_LEN)
 		return 1;
 
 	IOAVServiceRef service = slot_service(s);
