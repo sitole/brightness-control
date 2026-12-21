@@ -80,6 +80,7 @@ brightd -edid <file>
 - A profile is written for one monitor model. The identity is taken from it, but the image is rebuilt from the panel on every apply, so each unit keeps its own serial.
 - Controls one display at a time.
 - If the override succeeds but the daemon stops, the slider moves but panel brightness does not change.
+- On a panel the spoof does not suit, the display can lose signal. The daemon then drops the spoof, remembers that serial, and leaves the panel native, so it keeps working without brightness.
 
 ## Restore
 
