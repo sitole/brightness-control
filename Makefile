@@ -8,7 +8,7 @@ GO ?= go
 # Use the stable self-signed identity when it exists; ad-hoc loses the grant.
 SIGN_ID := $(shell security find-identity -v -p codesigning 2>/dev/null | grep -q '"ddc-dev"' && echo ddc-dev || echo -)
 
-.PHONY: build cert sign dev-sign spike spike-ent keyspy daemon clean
+.PHONY: build cert sign dev-sign spike spike-ent keyspy daemon install uninstall restart clean
 
 build:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
@@ -47,6 +47,16 @@ daemon:
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(DAEMON) ./cmd/brightd
 	codesign --force --sign "$(or $(IDENTITY),$(SIGN_ID))" --identifier $(IDENTIFIER).daemon $(DAEMON)
 	@echo "signed with $(or $(IDENTITY),$(SIGN_ID))"
+
+# Login agent. Run make daemon first; the agent runs the installed copy.
+install: daemon
+	sh scripts/install-agent.sh
+
+uninstall:
+	sh scripts/uninstall-agent.sh
+
+restart: install
+	launchctl kickstart -k "gui/$$UID/com.sitole.ddcbright"
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
 # signature on every build, which drops any permission grant.
