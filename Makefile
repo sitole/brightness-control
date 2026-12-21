@@ -62,4 +62,4 @@ dev-sign: build
 	codesign --verify --verbose=1 $(BINARY)
 
 clean:
-	rm -f $(BINARY) $(SPIKE) $(KEYS)
+	rm -f $(BINARY) $(SPIKE) $(KEYS) $(DAEMON)
