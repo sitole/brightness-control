@@ -24,6 +24,9 @@ commands:
   max <control>                 print the maximum of a control
   set <control> <value>         write a control
   chg <control> <delta>         add delta to the current value, clamped
+  edid                          print the raw EDID as hex
+  edid-set <file>               make macOS see the panel as that EDID
+  edid-clear                    drop the overlay and re-read the panel
 
 controls: luminance, contrast, volume
 
@@ -63,6 +66,22 @@ parsed:
 	ddc.SetReadWait(readWait)
 
 	command := args[0]
+	switch command {
+	case "list":
+		list()
+		return
+	case "edid":
+		dumpEDID(displayFlag)
+		return
+	case "edid-set":
+		applyEDID(displayFlag, args)
+		return
+	case "edid-clear":
+		must(ddc.ClearEDID(displayFlag))
+		fmt.Println("override cleared")
+		return
+	}
+
 	control, ok := controls[argValue(args, 1)]
 	if len(args) > 1 && !ok {
 		fail("unknown control %q", args[1])
@@ -101,6 +120,47 @@ func run(command string, displayID uint32, control uint8, args []string) {
 		must(ddc.Set(displayID, control, value))
 		fmt.Printf("Writing %d\n", value)
 	}
+}
+
+func dumpEDID(displayID uint32) {
+	edid, err := ddc.EDID(displayID)
+	must(err)
+	if len(edid) != 128 && len(edid) != 256 {
+		fail("unexpected EDID length %d", len(edid))
+	}
+	for i := 0; i < len(edid); i += 16 {
+		fmt.Printf("% x\n", edid[i:i+16])
+	}
+}
+
+func applyEDID(displayID uint32, args []string) {
+	if len(args) < 2 {
+		fail("usage: edid-set <file>")
+	}
+	raw, err := os.ReadFile(args[1])
+	must(err)
+
+	edid, err := parseHex(string(raw))
+	must(err)
+	if len(edid) != 128 && len(edid) != 256 {
+		fail("%s holds %d EDID bytes, want 128 or 256", args[1], len(edid))
+	}
+
+	must(ddc.SetEDID(displayID, edid))
+	fmt.Printf("applied %d EDID bytes\n", len(edid))
+}
+
+func parseHex(s string) ([]byte, error) {
+	fields := strings.Fields(s)
+	out := make([]byte, 0, len(fields))
+	for _, f := range fields {
+		v, err := strconv.ParseUint(f, 16, 8)
+		if err != nil {
+			return nil, fmt.Errorf("bad hex byte %q", f)
+		}
+		out = append(out, byte(v))
+	}
+	return out, nil
 }
 
 func list() {

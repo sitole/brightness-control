@@ -12,6 +12,7 @@ typedef CFTypeRef IOAVServiceRef;
 extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
 extern IOReturn IOAVServiceReadI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
 extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
+extern IOReturn IOAVServiceSetVirtualEDIDMode(IOAVServiceRef service, uint32_t mode, void *edid);
 
 #define DDC_CHIP_ADDRESS 0x37
 #define DDC_CHIP_ADDRESS_MCDP29XX 0xB7
@@ -343,6 +344,73 @@ int ddc_set(uint32_t display_id, uint8_t vcp, uint16_t value)
 	request[5] = (uint8_t)(0x6E ^ input_address ^ request[0] ^ request[1] ^ request[2] ^ request[3] ^ request[4]);
 
 	return ddc_write(service, s->chip_address, input_address, request, sizeof(request)) ? -1 : 0;
+}
+
+// ddc_edid reads the raw EDID, the first block plus one extension when the
+// block count says there is one. Returns the byte count.
+int ddc_edid(uint32_t display_id, uint8_t *out, int max)
+{
+	slot *s = find_slot(display_id);
+	if (!s)
+		return -3;
+
+	IOAVServiceRef service = slot_service(s);
+	if (!service)
+		return -1;
+
+	uint8_t block[DDC_EDID_LEN];
+	if (IOAVServiceReadI2C(service, 0x50, 0x00, block, DDC_EDID_LEN))
+		return -1;
+	if (!edid_valid(block))
+		return -2;
+
+	int len = DDC_EDID_LEN;
+	memcpy(out, block, DDC_EDID_LEN);
+
+	if (max >= 2 * DDC_EDID_LEN && block[0x7E] > 0) {
+		if (IOAVServiceReadI2C(service, 0x50, 0x80, block, DDC_EDID_LEN) == 0) {
+			uint8_t sum = 0;
+			for (int i = 0; i < DDC_EDID_LEN; i++)
+				sum = (uint8_t)(sum + block[i]);
+			if (sum == 0) {
+				memcpy(out + DDC_EDID_LEN, block, DDC_EDID_LEN);
+				len = 2 * DDC_EDID_LEN;
+			}
+		}
+	}
+	return len;
+}
+
+// ddc_set_edid replaces what macOS believes the panel is. 0 on success.
+int ddc_set_edid(uint32_t display_id, uint8_t *edid, int len)
+{
+	slot *s = find_slot(display_id);
+	if (!s)
+		return -3;
+	if (len != DDC_EDID_LEN && len != 2 * DDC_EDID_LEN)
+		return 1;
+
+	IOAVServiceRef service = slot_service(s);
+	if (!service)
+		return -1;
+
+	IOReturn err = IOAVServiceSetVirtualEDIDMode(service, 1, edid);
+	return err ? (int)err : 0;
+}
+
+// ddc_clear_edid drops the override and makes macOS read the panel again.
+int ddc_clear_edid(uint32_t display_id)
+{
+	slot *s = find_slot(display_id);
+	if (!s)
+		return -3;
+
+	IOAVServiceRef service = slot_service(s);
+	if (!service)
+		return -1;
+
+	IOReturn err = IOAVServiceSetVirtualEDIDMode(service, 0, NULL);
+	return err ? (int)err : 0;
 }
 
 void ddc_close(void)

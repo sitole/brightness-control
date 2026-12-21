@@ -13,6 +13,7 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
 	"unsafe"
 )
 
@@ -95,6 +96,51 @@ func Set(displayID uint32, vcp uint8, value uint16) error {
 		return ErrNoDisplay
 	default:
 		return ErrTransport
+	}
+}
+
+// EDID returns the raw EDID, first block plus one extension when present.
+func EDID(displayID uint32) ([]byte, error) {
+	buf := make([]byte, 2*int(C.DDC_EDID_LEN))
+	n := int(C.ddc_edid(C.uint32_t(displayID), (*C.uint8_t)(&buf[0]), C.int(len(buf))))
+	switch {
+	case n > 0:
+		return buf[:n], nil
+	case n == -3:
+		return nil, ErrNoDisplay
+	case n == -2:
+		return nil, ErrNoValidReply
+	default:
+		return nil, ErrTransport
+	}
+}
+
+// SetEDID makes macOS treat the panel as the passed EDID describes.
+func SetEDID(displayID uint32, edid []byte) error {
+	if len(edid) != 128 && len(edid) != 256 {
+		return errors.New("edid must be 128 or 256 bytes")
+	}
+	switch rc := C.ddc_set_edid(C.uint32_t(displayID), (*C.uint8_t)(&edid[0]), C.int(len(edid))); rc {
+	case 0:
+		return nil
+	case -3:
+		return ErrNoDisplay
+	case 1:
+		return errors.New("bad edid length")
+	default:
+		return fmt.Errorf("IOAVServiceSetVirtualEDIDMode: 0x%x", int32(rc))
+	}
+}
+
+// ClearEDID drops the override.
+func ClearEDID(displayID uint32) error {
+	switch rc := C.ddc_clear_edid(C.uint32_t(displayID)); rc {
+	case 0:
+		return nil
+	case -3:
+		return ErrNoDisplay
+	default:
+		return fmt.Errorf("IOAVServiceSetVirtualEDIDMode: 0x%x", int32(rc))
 	}
 }
 
