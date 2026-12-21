@@ -54,5 +54,5 @@ launchctl bootstrap "gui/$UID" "$plist"
 echo "installed $label"
 echo "logs: $log"
 echo
-echo "reapplies $profile after sleep, replug and reboot"
+echo "keeps the spoof from $profile applied after sleep, replug and reboot"
 tail -n 3 "$log" 2>/dev/null || true

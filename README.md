@@ -8,7 +8,7 @@ Written in Go with a small C cgo shim.
 
 1. Replaces the EDID that macOS reads through the private `IOAVServiceSetVirtualEDIDMode` API. The replacement uses Apple's vendor code `0x0610` and the Pro Display XDR product code `0xae42`. It keeps all other panel data, including timings, name, and serial. macOS then provides a native brightness slider and brightness-key controls.
 2. macOS tracks brightness but cannot send it to the non-Apple panel. The `brightd` daemon reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
-3. Sleep, unplugging, and reboot remove the override. When the vendor is no longer Apple, `brightd` reapplies `profiles/dell-s2725qc-as-xdr.txt`.
+3. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies it, using `profiles/dell-s2725qc-as-xdr.txt` as the source of the target identity.
 
 ## Requirements
 
@@ -66,6 +66,7 @@ brightd -edid <file>
 - `ddc/shim.c` — DDC transport, EDID override, and DisplayServices probe.
 - `ddc/ddc.go` — Go bindings.
 - `edid/parse.go` — EDID file validation.
+- `edid/patch.go` — identity rewrite and checksum repair.
 - `profiles/` — EDID profiles.
 - `cmd/brightd` — daemon.
 - `main.go` — CLI.
@@ -76,7 +77,7 @@ brightd -edid <file>
 
 - Uses private, undocumented APIs. A macOS update can break them.
 - The override is not persistent by itself. It depends on the daemon.
-- Each profile is for one monitor model and keeps that panel's serial.
+- A profile is written for one monitor model. The identity is taken from it, but the image is rebuilt from the panel on every apply, so each unit keeps its own serial.
 - Controls one display at a time.
 - If the override succeeds but the daemon stops, the slider moves but panel brightness does not change.
 

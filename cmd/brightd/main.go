@@ -20,9 +20,10 @@ import (
 // immediate and slow enough not to write the panel during every drag step.
 const pollInterval = 100 * time.Millisecond
 
-// Apple vendor code, as patched into the EDID. When the display answers with it
-// the override is already in place and only the mirror loop is needed.
-const appleVendor = 0x0610
+// How long to wait before looking for a display again, and before deciding that
+// the current one is never going to get a brightness control.
+const idleInterval = time.Second
+const giveUpAfter = 10 * time.Second
 
 var (
 	display  uint32
@@ -30,46 +31,79 @@ var (
 	max      uint16
 	last     float32
 	haveLast bool
-	profile  *[]byte
+
+	// Target identity from the profile. The image is rebuilt from the panel on
+	// every apply, so a different unit of the model keeps its own serial.
+	profile   *[]byte
+	targetVnd uint16
+	targetPrd uint16
 )
 
-// applyEDID puts the profile back after the spoof was dropped by sleep, replug
-// or reboot.
+// pick finds a display to work on, preferring one macOS already controls.
+func pick() error {
+	ddc.Refresh()
+
+	displays, err := ddc.List()
+	if err != nil {
+		return err
+	}
+
+	for _, d := range displays {
+		if !d.Readable {
+			continue
+		}
+		if can, _, err := ddc.Brightness(d.ID); err == nil && can {
+			use(d)
+			return nil
+		}
+	}
+	for _, d := range displays {
+		if d.Readable {
+			use(d)
+			return nil
+		}
+	}
+	return ddc.ErrNoDisplay
+}
+
+func use(d ddc.Display) {
+	display, value, max, haveLast = d.ID, 0, 0, false
+	fmt.Printf("%s (%s)\n", d.ProductName, d.ANSerial)
+}
+
+// applyEDID puts the spoof back after it was dropped by sleep, replug or reboot.
 func applyEDID() error {
 	if profile == nil {
 		return nil
 	}
-	if vendor, _, _, err := ddc.Identity(display); err == nil && vendor == appleVendor {
+
+	live, err := ddc.EDID(display)
+	if err != nil {
+		return err
+	}
+	if vendor, _ := edid.Identity(live); vendor == targetVnd {
 		return nil
 	}
-	if err := ddc.SetEDID(display, *profile); err != nil {
+
+	patched, err := edid.Patch(live, targetVnd, targetPrd)
+	if err != nil {
+		return err
+	}
+	if err := ddc.SetEDID(display, patched); err != nil {
 		return err
 	}
 	fmt.Println("EDID reapplied")
 	return nil
 }
 
-func resolve() error {
-	displays, err := ddc.List()
+func ranges() error {
+	cur, mx, err := ddc.Get(display, ddc.Luminance)
 	if err != nil {
 		return err
 	}
-	for _, d := range displays {
-		if !d.Readable {
-			continue
-		}
-		cur, mx, err := ddc.Get(d.ID, ddc.Luminance)
-		if err != nil {
-			continue
-		}
-		if can, _, err := ddc.Brightness(d.ID); err != nil || !can {
-			continue
-		}
-		display, value, max = d.ID, cur, mx
-		fmt.Printf("%s (%s), luminance %d of %d\n", d.ProductName, d.ANSerial, value, max)
-		return nil
-	}
-	return fmt.Errorf("no display with both DDC and a macOS brightness control: %w", ddc.ErrNoDisplay)
+	value, max = cur, mx
+	fmt.Printf("luminance %d of %d\n", value, max)
+	return nil
 }
 
 func write(v float32) {
@@ -83,57 +117,81 @@ func write(v float32) {
 	}
 	if err := ddc.Set(display, ddc.Luminance, target); err != nil {
 		fmt.Fprintf(os.Stderr, "write failed: %v\n", err)
-		if cur, _, err := ddc.Get(display, ddc.Luminance); err == nil {
-			value = cur
-		}
 		haveLast = false
+		_ = ranges()
 		return
 	}
 	value = target
 	fmt.Printf("luminance %d\n", value)
 }
 
+func load(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	image, err := edid.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	vendor, product := edid.Identity(image)
+	profile, targetVnd, targetPrd = &image, vendor, product
+	return nil
+}
+
 func main() {
-	edidPath := flag.String("edid", "", "EDID profile to keep applied")
+	profilePath := flag.String("edid", "", "EDID profile whose identity is kept applied")
 	flag.Parse()
 
-	if *edidPath != "" {
-		raw, err := os.ReadFile(*edidPath)
-		if err != nil {
+	if *profilePath != "" {
+		if err := load(*profilePath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		image, err := edid.Parse(raw)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", *edidPath, err)
-			os.Exit(1)
-		}
-		profile = &image
 	}
 
-	if err := resolve(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
-	// The spoof is dropped on sleep, replug and reboot, so the display can vanish
-	// under us. Reapply and re-resolve instead of exiting.
 	for {
-		if err := applyEDID(); err != nil {
-			fmt.Fprintf(os.Stderr, "edid: %v\n", err)
+		if display == 0 {
+			if err := pick(); err != nil {
+				time.Sleep(idleInterval)
+				continue
+			}
 		}
 
-		can, v, err := ddc.Brightness(display)
-		if err != nil || !can {
-			time.Sleep(time.Second)
-			if err := resolve(); err == nil {
-				haveLast = false
+		// A display that answers DDC but has no brightness control is one the
+		// spoof has not reached yet, so apply it before giving up.
+		waiting := time.Now()
+		for {
+			if err := applyEDID(); err != nil {
+				fmt.Fprintf(os.Stderr, "edid: %v\n", err)
 			}
-			continue
+			can, v, err := ddc.Brightness(display)
+			if err == nil && can {
+				if ranges() != nil {
+					display = 0
+					break
+				}
+				haveLast = false
+				write(v)
+				break
+			}
+			if time.Since(waiting) > giveUpAfter || err == ddc.ErrNoDisplay {
+				fmt.Fprintln(os.Stderr, "no brightness control appeared, retrying")
+				display = 0
+				break
+			}
+			time.Sleep(idleInterval)
 		}
-		if !haveLast || v != last {
-			write(v)
+
+		for display != 0 {
+			can, v, err := ddc.Brightness(display)
+			if err != nil || !can {
+				break
+			}
+			if !haveLast || v != last {
+				write(v)
+			}
+			time.Sleep(pollInterval)
 		}
-		time.Sleep(pollInterval)
 	}
 }

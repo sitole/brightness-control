@@ -183,3 +183,7 @@ func SetRetries(n uint) { C.ddc_retries = C.uint(n) }
 
 // Close releases the retained registry entries. The process usually just exits.
 func Close() { C.ddc_close() }
+
+// Refresh drops the cached services so the next call re-enumerates, which is
+// needed after a display is replugged or the bus re-enumerates.
+func Refresh() { C.ddc_close() }
