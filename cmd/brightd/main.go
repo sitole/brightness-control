@@ -4,10 +4,10 @@
 // DDC/CI. macOS gets brightness controls from the spoofed EDID but has no way to
 // send them, so the value is read back and written to the panel instead.
 //
-// Not every panel survives the spoof: the Apple identity brings Apple's own link
-// and timing overrides with it. When the display does not come back with a
-// brightness control, the spoof is dropped again and the panel is left native,
-// so it keeps working without brightness instead of losing signal.
+// Not every panel survives a spoof: an Apple identity brings Apple's link and
+// timing overrides with it. The profiles built for one panel model are tried in
+// order, and when none of them holds the spoof is dropped again and the panel is
+// left native, so it keeps working without brightness instead of losing signal.
 package main
 
 import (
@@ -19,6 +19,7 @@ import (
 
 	"ddcbright/ddc"
 	"ddcbright/edid"
+	"ddcbright/profiles"
 )
 
 // Reading the system value is a property read; 100 ms is fast enough to feel
@@ -32,23 +33,22 @@ const giveUpAfter = 6 * time.Second
 
 var (
 	display  uint32
-	serial   string
+	panel    string
 	value    uint16
 	max      uint16
 	last     float32
 	haveLast bool
 
-	// Target identity from the profile. The image is rebuilt from the panel on
-	// every apply, so a different unit of the model keeps its own serial.
-	profile   *[]byte
-	targetVnd uint16
-	targetPrd uint16
+	// A profile given on the command line replaces the built-in ones.
+	custom *profiles.Profile
 
-	// Panels whose spoof did not survive, by their own serial.
+	// Panels whose spoof did not survive, by their own identity.
 	failed = map[string]bool{}
 )
 
-// pick finds a display to work on, preferring one macOS already controls.
+// pick finds a display to work on. A panel with a profile and no brightness
+// control needs the most work, so it wins over one that already has a control
+// and over one nothing is built for.
 func pick() error {
 	ddc.Refresh()
 
@@ -57,24 +57,47 @@ func pick() error {
 		return err
 	}
 
-	for _, d := range displays {
-		if d.Readable && controls(d.ID) {
-			use(d)
-			return nil
+	var best *ddc.Display
+	bestScore := 0
+	for i, d := range displays {
+		if !d.Readable {
+			continue
+		}
+		live, err := ddc.EDID(d.ID)
+		if err != nil {
+			continue
+		}
+		vendor, product := edid.Identity(live)
+
+		score := 1
+		if list, err := tries(vendor, product); err == nil && len(list) > 0 {
+			score += 4
+		}
+		if controls(d.ID) {
+			score += 2
+		}
+		if score > bestScore {
+			best, bestScore = &displays[i], score
 		}
 	}
-	for _, d := range displays {
-		if d.Readable {
-			use(d)
-			return nil
-		}
+	if best == nil {
+		return ddc.ErrNoDisplay
 	}
-	return ddc.ErrNoDisplay
+	return use(*best)
 }
 
-func use(d ddc.Display) {
-	display, serial, haveLast = d.ID, d.ANSerial, false
-	fmt.Printf("%s (%s)\n", d.ProductName, d.ANSerial)
+func use(d ddc.Display) error {
+	live, err := ddc.EDID(d.ID)
+	if err != nil {
+		return err
+	}
+	vendor, product := edid.Identity(live)
+
+	// The name and serial survive a spoof, so they identify the panel across it.
+	serial := uint32(live[12]) | uint32(live[13])<<8 | uint32(live[14])<<16 | uint32(live[15])<<24
+	display, panel, haveLast = d.ID, fmt.Sprintf("%s:%08x", d.ProductName, serial), false
+	fmt.Printf("%s (%s) %04x:%04x\n", d.ProductName, d.ANSerial, vendor, product)
+	return nil
 }
 
 func controls(id uint32) bool {
@@ -82,29 +105,35 @@ func controls(id uint32) bool {
 	return err == nil && can
 }
 
-// applyEDID puts the spoof back after it was dropped by sleep, replug or reboot.
-func applyEDID() error {
-	if profile == nil {
-		return nil
-	}
-
-	live, err := ddc.EDID(display)
+// load reads a profile given on the command line.
+func load(path string) error {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	if vendor, _ := edid.Identity(live); vendor == targetVnd {
-		return nil
-	}
-
-	patched, err := edid.Patch(live, targetVnd, targetPrd)
+	image, native, err := edid.Parse(raw)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	if err := ddc.SetEDID(display, patched); err != nil {
-		return err
+	vendor, product := edid.Identity(image)
+	custom = &profiles.Profile{
+		File:   path,
+		Target: edid.Panel{Vendor: vendor, Product: product},
+		Image:  image,
 	}
-	fmt.Println("EDID applied")
+	custom.Native = native
 	return nil
+}
+
+// tries returns the profiles worth applying to the panel in hand.
+func tries(vendor, product uint16) ([]profiles.Profile, error) {
+	if custom != nil {
+		if len(custom.Native) > 0 && !custom.Native.Matches(vendor, product) {
+			return nil, nil
+		}
+		return []profiles.Profile{*custom}, nil
+	}
+	return profiles.For(vendor, product)
 }
 
 // settle waits for the display to answer with a brightness control and loads the
@@ -135,25 +164,100 @@ func settle() bool {
 	return false
 }
 
-// prepare gets the display ready to be mirrored onto, applying the profile when
-// there is one and reporting whether a brightness control exists at all.
-func prepare() bool {
-	if profile == nil || failed[serial] {
-		return settle()
-	}
-	if err := applyEDID(); err != nil {
-		fmt.Fprintf(os.Stderr, "edid: %v\n", err)
-		return false
-	}
-	if settle() {
-		return true
-	}
-
-	fmt.Fprintln(os.Stderr, "spoof did not take, leaving the panel native")
-	failed[serial] = true
+// drop removes the override and reloads the panel's own EDID. The link can go
+// down with an override, so this runs before anything else is tried.
+func drop() ([]byte, uint16, uint16, error) {
 	if err := ddc.ClearEDID(display); err != nil {
 		fmt.Fprintf(os.Stderr, "edid clear: %v\n", err)
 	}
+	time.Sleep(idleInterval)
+	return read()
+}
+
+// read loads the EDID the panel answers with right now.
+func read() ([]byte, uint16, uint16, error) {
+	live, err := ddc.EDID(display)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	vendor, product := edid.Identity(live)
+	return live, vendor, product, nil
+}
+
+// apply patches the panel's own EDID with the profile identity and keeps the
+// panel's timings, name and serial.
+func apply(live []byte, p profiles.Profile) error {
+	if vendor, product := edid.Identity(live); vendor == p.Target.Vendor && product == p.Target.Product {
+		return nil
+	}
+	patched, err := edid.Patch(live, p.Target.Vendor, p.Target.Product)
+	if err != nil {
+		return err
+	}
+	return ddc.SetEDID(display, patched)
+}
+
+// prepare gets the display ready to be mirrored onto and reports whether it has
+// a brightness control.
+func prepare() bool {
+	if failed[panel] {
+		return false
+	}
+
+	live, vendor, product, err := read()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "edid read: %v\n", err)
+		return false
+	}
+
+	// Already spoofed, for example after a daemon restart, but macOS did not take
+	// it. Drop the override and treat the panel as native.
+	if vendor == 0x0610 {
+		if settle() {
+			return true
+		}
+		fmt.Fprintln(os.Stderr, "spoof present but not taken, dropping it")
+		live, vendor, product, err = drop()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "edid read: %v\n", err)
+			return false
+		}
+	}
+
+	candidates, err := tries(vendor, product)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "profiles: %v\n", err)
+	}
+	if len(candidates) == 0 {
+		fmt.Fprintf(os.Stderr, "no profile for %04x:%04x, leaving the panel alone\n", vendor, product)
+		failed[panel] = true
+		return settle()
+	}
+
+	for _, p := range candidates {
+		if err := apply(live, p); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", p.File, err)
+			live, vendor, product, err = drop()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "edid read: %v\n", err)
+				return false
+			}
+			continue
+		}
+		fmt.Printf("applied %s\n", p.File)
+		if settle() {
+			return true
+		}
+		fmt.Fprintf(os.Stderr, "%s did not take, dropping it\n", p.File)
+		live, vendor, product, err = drop()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "edid read: %v\n", err)
+			return false
+		}
+	}
+
+	fmt.Fprintln(os.Stderr, "no spoof survived, leaving the panel native")
+	failed[panel] = true
 	return settle()
 }
 
@@ -188,22 +292,8 @@ func mirror() {
 	}
 }
 
-func load(path string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	image, err := edid.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	vendor, product := edid.Identity(image)
-	profile, targetVnd, targetPrd = &image, vendor, product
-	return nil
-}
-
 func main() {
-	profilePath := flag.String("edid", "", "EDID profile whose identity is kept applied")
+	profilePath := flag.String("edid", "", "EDID profile to use instead of the built-in ones")
 	flag.Parse()
 
 	if *profilePath != "" {

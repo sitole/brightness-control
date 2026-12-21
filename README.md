@@ -6,9 +6,21 @@ Written in Go with a small C cgo shim.
 
 ## How it works
 
-1. Replaces the EDID that macOS reads through the private `IOAVServiceSetVirtualEDIDMode` API. The replacement uses Apple's vendor code `0x0610` and the Pro Display XDR product code `0xae42`. It keeps all other panel data, including timings, name, and serial. macOS then provides a native brightness slider and brightness-key controls.
+1. Replaces the EDID that macOS reads through the private `IOAVServiceSetVirtualEDIDMode` API. The replacement takes an Apple vendor code (`0x0610`) and an Apple product code from a profile. All other panel data stays, including timings, name, and serial. macOS then provides a native brightness slider and brightness-key controls.
 2. macOS tracks brightness but cannot send it to the non-Apple panel. The `brightd` daemon reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
-3. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies it, using `profiles/dell-s2725qc-as-xdr.txt` as the source of the target identity.
+3. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies the profile built for that panel.
+
+## Supported panels
+
+Profiles are compiled into the binary and selected by the panel's own vendor and product codes. A panel with no profile is left native: it keeps working, without brightness.
+
+- `10ac-a272-1-xdr.txt` — Dell S2725QC, Pro Display XDR identity.
+- `10ac-a272-2-lcd.txt` — Dell S2725QC, plain Apple panel identity, no timing overrides.
+- `10ac-a1ce-1-lcd.txt` — Dell S2722QC, all known product codes.
+
+The profiles built for a panel are tried in file name order. When one does not give the panel a brightness control, it is dropped and the next is tried. When all fail, the override is removed and the panel is left native. A failed panel is remembered until the daemon restarts.
+
+To add a panel, copy a profile, set the `native` line to the panel's codes and the identity bytes to `06 10` and a product code, and rebuild. `ddcbright identity` prints the codes the panel answers with.
 
 ## Requirements
 
@@ -35,7 +47,7 @@ Run these commands from the repository directory:
 
 `make install` uses these paths:
 
-- Signed daemon and profile: `~/Library/Application Support/ddcbright/`.
+- Signed daemon: `~/Library/Application Support/ddcbright/`.
 - LaunchAgent: `~/Library/LaunchAgents/com.sitole.ddcbright.plist`.
 - Log: `~/Library/Logs/ddcbright.log`.
 
@@ -50,7 +62,8 @@ ddcbright max <control>
 ddcbright set <control> <value>
 ddcbright chg <control> <delta>
 ddcbright edid
-ddcbright edid-set <file>
+ddcbright profiles
+ddcbright edid-set <profile|file>
 ddcbright edid-clear
 ddcbright identity
 ddcbright bright
@@ -59,15 +72,17 @@ brightd -edid <file>
 ```
 
 - Controls: `luminance`, `contrast`, `volume`.
+- `edid-set` takes a built-in profile name without the `.txt` suffix, such as `10ac-a272-1-xdr`, or a file path. It refuses a profile built for a different panel.
+- `brightd -edid <file>` uses one profile instead of the built-in ones.
 - CLI options go before the command: `-d <index>` selects the display; `--read-wait <ms>` sets the wait before reading a DDC reply.
 
 ## Files
 
 - `ddc/shim.c` — DDC transport, EDID override, and DisplayServices probe.
 - `ddc/ddc.go` — Go bindings.
-- `edid/parse.go` — EDID file validation.
+- `edid/parse.go` — EDID parsing, validation, and profile headers.
 - `edid/patch.go` — identity rewrite and checksum repair.
-- `profiles/` — EDID profiles: `dell-s2725qc-as-xdr.txt` (XDR identity) and `dell-as-color-lcd.txt` (plain Apple panel identity, no timing overrides).
+- `profiles/` — built-in EDID profiles, embedded with `go:embed`.
 - `cmd/brightd` — daemon.
 - `main.go` — CLI.
 - `scripts/` — certificate setup and agent installation.
@@ -77,6 +92,7 @@ brightd -edid <file>
 
 - Uses private, undocumented APIs. A macOS update can break them.
 - The override is not persistent by itself. It depends on the daemon.
+- Only listed panel models get brightness. Any other display is left untouched.
 - A profile is written for one monitor model. The identity is taken from it, but the image is rebuilt from the panel on every apply, so each unit keeps its own serial.
 - Controls one display at a time.
 - If the override succeeds but the daemon stops, the slider moves but panel brightness does not change.

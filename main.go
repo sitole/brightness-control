@@ -6,9 +6,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"ddcbright/ddc"
 	"ddcbright/edid"
+	"ddcbright/profiles"
 )
 
 var controls = map[string]uint8{
@@ -27,8 +29,9 @@ commands:
   set <control> <value>         write a control
   chg <control> <delta>         add delta to the current value, clamped
   edid                          print the raw EDID as hex
-  edid-set <file>               make macOS see the panel as that EDID
-  edid-clear                    drop the overlay and re-read the panel
+  profiles                      list the built-in profiles
+  edid-set <profile|file>       present the panel with that profile identity
+  edid-clear                    drop the override and re-read the panel
   identity                      print what macOS vs the panel reports
   bright                        what macOS thinks the brightness is
   bright-set <0..1>             write brightness through the system path
@@ -77,6 +80,9 @@ parsed:
 		return
 	case "edid":
 		dumpEDID(displayFlag)
+		return
+	case "profiles":
+		showProfiles()
 		return
 	case "edid-set":
 		applyEDID(displayFlag, args)
@@ -148,23 +154,85 @@ func dumpEDID(displayID uint32) {
 	}
 }
 
+// findProfile resolves a built-in profile name or a profile file.
+func findProfile(arg string) (profiles.Profile, error) {
+	all, err := profiles.All()
+	if err != nil {
+		return profiles.Profile{}, err
+	}
+	for _, p := range all {
+		if p.File == arg || p.File == arg+".txt" {
+			return p, nil
+		}
+	}
+
+	raw, err := os.ReadFile(arg)
+	if err != nil {
+		return profiles.Profile{}, err
+	}
+	image, native, err := edid.Parse(raw)
+	if err != nil {
+		return profiles.Profile{}, fmt.Errorf("%s: %w", arg, err)
+	}
+	vendor, product := edid.Identity(image)
+	return profiles.Profile{
+		File:   arg,
+		Native: native,
+		Target: edid.Panel{Vendor: vendor, Product: product},
+		Image:  image,
+	}, nil
+}
+
+// applyEDID patches the profile identity into the panel's own EDID, so the
+// panel keeps its timings, name and serial.
 func applyEDID(displayID uint32, args []string) {
 	if len(args) < 2 {
-		fail("usage: edid-set <file>")
+		fail("usage: edid-set <profile|file>")
 	}
-	raw, err := os.ReadFile(args[1])
+
+	profile, err := findProfile(args[1])
+	if err != nil {
+		fail("%v", err)
+	}
+
+	live, err := ddc.EDID(displayID)
 	must(err)
 
-	image, err := edid.Parse(raw)
-	if err != nil {
-		fail("%s: %v", args[1], err)
+	// An applied spoof shadows the panel's own EDID, so drop it before the
+	// profile can be checked against the panel.
+	if vendor, _ := edid.Identity(live); vendor == 0x0610 {
+		must(ddc.ClearEDID(displayID))
+		time.Sleep(300 * time.Millisecond)
+		live, err = ddc.EDID(displayID)
+		must(err)
 	}
 
-	if err := ddc.SetEDID(displayID, image); errors.Is(err, ddc.ErrNotApplied) {
+	if vendor, product := edid.Identity(live); len(profile.Native) > 0 &&
+		!profile.Native.Matches(vendor, product) {
+		fail("%s is not built for this panel (%04x:%04x)", profile.File, vendor, product)
+	}
+
+	patched, err := edid.Patch(live, profile.Target.Vendor, profile.Target.Product)
+	must(err)
+
+	if err := ddc.SetEDID(displayID, patched); errors.Is(err, ddc.ErrNotApplied) {
 		fmt.Println("applied, but macOS still answers with the panel EDID")
 	} else {
 		must(err)
-		fmt.Printf("applied %d EDID bytes\n", len(image))
+		fmt.Printf("applied %s (%04x:%04x)\n", profile.File, profile.Target.Vendor, profile.Target.Product)
+	}
+}
+
+// showProfiles lists the built-in profiles and the panel each one belongs to.
+func showProfiles() {
+	all, err := profiles.All()
+	must(err)
+	for _, p := range all {
+		fmt.Printf("%-26s -> %04x:%04x  for", p.File, p.Target.Vendor, p.Target.Product)
+		for _, n := range p.Native {
+			fmt.Printf(" %04x:%04x", n.Vendor, n.Product)
+		}
+		fmt.Println()
 	}
 }
 

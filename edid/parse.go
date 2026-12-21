@@ -8,12 +8,81 @@ import (
 	"strings"
 )
 
-// Parse accepts a raw binary EDID image or the same bytes as hex text.
-func Parse(raw []byte) ([]byte, error) {
-	if len(raw) >= 8 && raw[0] == 0 && raw[1] == 0xff && raw[2] == 0xff {
-		return validate(raw)
+// Panel is the identity of a display. Monitors ship several product codes for
+// one model, so a profile lists every code it belongs to.
+type Panel struct {
+	Vendor  uint16
+	Product uint16
+}
+
+// PanelSet is one or more panel identities.
+type PanelSet []Panel
+
+// Matches reports whether the set holds the identity.
+func (s PanelSet) Matches(vendor, product uint16) bool {
+	for _, p := range s {
+		if p.Vendor == vendor && p.Product == product {
+			return true
+		}
 	}
-	return ParseHex(string(raw))
+	return false
+}
+
+// Parse accepts a raw binary EDID image or the same bytes as hex text. A header
+// line `native vvpp[,vvpp...]` names the panels the image belongs to, and `#`
+// starts a comment; both are optional outside profiles.
+func Parse(raw []byte) (image []byte, native PanelSet, err error) {
+	if len(raw) >= 8 && raw[0] == 0 && raw[1] == 0xff && raw[2] == 0xff {
+		image, err = validate(raw)
+		return image, nil, err
+	}
+
+	var body strings.Builder
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+		case strings.HasPrefix(line, "#"):
+		case strings.HasPrefix(line, "native "):
+			native, err = parsePanels(strings.TrimPrefix(line, "native "))
+			if err != nil {
+				return nil, nil, err
+			}
+		default:
+			body.WriteString(line)
+			body.WriteString(" ")
+		}
+	}
+
+	image, err = ParseHex(body.String())
+	return image, native, err
+}
+
+func parsePanels(s string) (PanelSet, error) {
+	var out PanelSet
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		v, p, ok := strings.Cut(part, ":")
+		if !ok {
+			return nil, fmt.Errorf("native wants vv:pp, got %q", part)
+		}
+		vendor, err := strconv.ParseUint(v, 16, 16)
+		if err != nil {
+			return nil, fmt.Errorf("bad native vendor %q", v)
+		}
+		product, err := strconv.ParseUint(p, 16, 16)
+		if err != nil {
+			return nil, fmt.Errorf("bad native product %q", p)
+		}
+		out = append(out, Panel{Vendor: uint16(vendor), Product: uint16(product)})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("native line names no panel")
+	}
+	return out, nil
 }
 
 // ParseHex reads whitespace separated hex bytes.
