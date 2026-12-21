@@ -27,6 +27,12 @@ func main() {
 
 	runtime.LockOSThread()
 
+	if C.tap_trusted(0) != 0 {
+		fmt.Fprintln(os.Stderr, "not trusted: granting now, then run this again")
+		C.tap_trusted(1)
+		os.Exit(1)
+	}
+
 	fmt.Printf("listening %ds, press keys now\n", seconds)
 	if rc := C.tap_run(C.int(seconds)); rc != 0 {
 		fmt.Fprintln(os.Stderr, "CGEventTapCreate failed: no permission for this binary")

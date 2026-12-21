@@ -4,7 +4,10 @@ KEYS := keyspy
 IDENTIFIER := com.sitole.ddcbright
 GO ?= go
 
-.PHONY: build sign dev-sign spike spike-ent keyspy clean
+# Use the stable self-signed identity when it exists; ad-hoc loses the grant.
+SIGN_ID := $(shell security find-identity -v -p codesigning 2>/dev/null | grep -q '"ddc-dev"' && echo ddc-dev || echo -)
+
+.PHONY: build cert sign dev-sign spike spike-ent keyspy clean
 
 build:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
@@ -26,12 +29,19 @@ spike-ent:
 	codesign --force --sign - --entitlements cmd/hidspike/hidspike.entitlements --identifier $(IDENTIFIER).spike $(SPIKE)
 	codesign -d --entitlements - $(SPIKE)
 
+# One-time: stable signing identity so permission grants survive rebuilds.
+cert:
+	@security find-identity -v -p codesigning | grep -q '"ddc-dev"' \
+		&& echo 'identity ddc-dev already exists' \
+		|| sh scripts/dev-cert.sh
+
 # Event tap needs the accessibility grant, which drops when the signature
-# changes, so sign with IDENTITY when one exists: make keyspy IDENTITY="ddc-dev"
+# changes, so run make cert once and keep the identity stable.
 keyspy:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(KEYS) ./cmd/keyspy
-	codesign --force --sign "$(or $(IDENTITY),-)" --identifier $(IDENTIFIER).keyspy $(KEYS)
+	codesign --force --sign "$(or $(IDENTITY),$(SIGN_ID))" --identifier $(IDENTIFIER).keyspy $(KEYS)
+	@echo "signed with $(or $(IDENTITY),$(SIGN_ID))"
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
 # signature on every build, which drops any permission grant.

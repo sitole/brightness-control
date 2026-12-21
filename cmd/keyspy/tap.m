@@ -7,9 +7,10 @@
 
 #include "tap.h"
 
-#define NX_SYSDEFINED_TYPE 14
-#define NX_SUBTYPE_AUX_CONTROL_BUTTONS 8
-#define NX_KEYDOWN 0x0a
+// The SDK also defines these; SPY_ names keep them from clashing.
+#define SPY_SYSDEFINED_TYPE 14
+#define SPY_SUBTYPE_AUX_CONTROL_BUTTONS 8
+#define SPY_KEY_STATE_DOWN 0x0a
 
 static CFMachPortRef tap;
 static int count;
@@ -27,12 +28,12 @@ static CGEventRef on_event(CGEventTapProxy proxy, CGEventType type, CGEventRef e
 
 	NSEvent *ev = [NSEvent eventWithCGEvent:event];
 
-	if ((int)type == NX_SYSDEFINED_TYPE) {
-		if (ev.subtype != NX_SUBTYPE_AUX_CONTROL_BUTTONS)
+	if ((int)type == SPY_SYSDEFINED_TYPE) {
+		if (ev.subtype != SPY_SUBTYPE_AUX_CONTROL_BUTTONS)
 			return event;
 		int key = (int)((ev.data1 & 0xffff0000) >> 16);
-		int state = (int)((ev.data1 & 0x0000ff00) >> 8);
-		printf("sysdefined key=%d %s\n", key, state == NX_KEYDOWN ? "down" : "up");
+		int state = (int)(ev.data1 & 0xff);
+		printf("sysdefined key=%d %s\n", key, state == SPY_KEY_STATE_DOWN ? "down" : "up");
 		count++;
 		return event;
 	}
@@ -44,9 +45,22 @@ static CGEventRef on_event(CGEventTapProxy proxy, CGEventType type, CGEventRef e
 	return event;
 }
 
+int tap_trusted(int prompt)
+{
+	CFStringRef key = kAXTrustedCheckOptionPrompt;
+	CFBooleanRef value = prompt ? kCFBooleanTrue : kCFBooleanFalse;
+	CFDictionaryRef options = CFDictionaryCreate(kCFAllocatorDefault, (const void **)&key,
+						    (const void **)&value, 1,
+						    &kCFTypeDictionaryKeyCallBacks,
+						    &kCFTypeDictionaryValueCallBacks);
+	Boolean trusted = AXIsProcessTrustedWithOptions(options);
+	CFRelease(options);
+	return trusted ? 0 : 1;
+}
+
 int tap_run(int seconds)
 {
-	CGEventMask mask = CGEventMaskBit(NX_SYSDEFINED_TYPE) | CGEventMaskBit(kCGEventKeyDown);
+	CGEventMask mask = CGEventMaskBit(SPY_SYSDEFINED_TYPE) | CGEventMaskBit(kCGEventKeyDown);
 
 	tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
 			       mask, on_event, NULL);

@@ -6,4 +6,8 @@
 int tap_run(int seconds);
 int tap_count(void);
 
+// 0 when this binary may create a tap. With prompt set, macOS opens the pane
+// that holds the switch.
+int tap_trusted(int prompt);
+
 #endif
