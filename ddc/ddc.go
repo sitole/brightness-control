@@ -181,6 +181,15 @@ func Relink(displayID uint32) (uint32, error) {
 	}
 }
 
+// ClearAllEDID drops the override on every panel, for when the display that
+// carries one is not known.
+func ClearAllEDID() error {
+	if C.ddc_clear_edid(0) == 0 {
+		return nil
+	}
+	return ErrNoDisplay
+}
+
 // ClearEDID drops the override.
 func ClearEDID(displayID uint32) error {
 	switch rc := C.ddc_clear_edid(C.uint32_t(displayID)); rc {

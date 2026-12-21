@@ -30,8 +30,8 @@ commands:
   chg <control> <delta>         add delta to the current value, clamped
   edid                          print the raw EDID as hex
   profiles                      list the built-in profiles
-  edid-set <profile|file>       present the panel with that profile identity
-  edid-clear                    drop the override and re-read the panel
+  edid-set <profile|file>       present the panel with that profile
+  edid-clear                    drop every override and re-read the panels
   identity                      print what macOS vs the panel reports
   bright                        what macOS thinks the brightness is
   bright-set <0..1>             write brightness through the system path
@@ -88,8 +88,7 @@ parsed:
 		applyEDID(displayFlag, args)
 		return
 	case "edid-clear":
-		must(ddc.ClearEDID(displayFlag))
-		fmt.Println("override cleared")
+		clearEDID(displayFlag)
 		return
 	case "identity":
 		showIdentity(displayFlag)
@@ -184,8 +183,40 @@ func findProfile(arg string) (profiles.Profile, error) {
 	}, nil
 }
 
-// applyEDID patches the profile identity into the panel's own EDID, so the
-// panel keeps its timings, name and serial.
+// panelFor finds the display a profile is built for, so the display does not
+// have to be named.
+func panelFor(native edid.PanelSet) (uint32, error) {
+	displays, err := ddc.List()
+	if err != nil {
+		return 0, err
+	}
+	// A spoofed panel answers with the Apple identity and hides its own, so it is
+	// only usable as a fallback.
+	var spoofed uint32
+	for _, d := range displays {
+		if !d.Readable {
+			continue
+		}
+		live, err := ddc.EDID(d.ID)
+		if err != nil {
+			continue
+		}
+		vendor, product := edid.Identity(live)
+		if len(native) == 0 || native.Matches(vendor, product) {
+			return d.ID, nil
+		}
+		if vendor == 0x0610 && spoofed == 0 {
+			spoofed = d.ID
+		}
+	}
+	if spoofed != 0 {
+		return spoofed, nil
+	}
+	return 0, ddc.ErrNoDisplay
+}
+
+// applyEDID presents the panel with the profile. A partial profile only patches
+// the identity in, so the panel keeps its timings, name and serial.
 func applyEDID(displayID uint32, args []string) {
 	if len(args) < 2 {
 		fail("usage: edid-set <profile|file>")
@@ -194,6 +225,13 @@ func applyEDID(displayID uint32, args []string) {
 	profile, err := findProfile(args[1])
 	if err != nil {
 		fail("%v", err)
+	}
+
+	if displayID == 0 {
+		displayID, err = panelFor(profile.Native)
+		if err != nil {
+			fail("no display for %s: %v", profile.File, err)
+		}
 	}
 
 	live, err := ddc.EDID(displayID)
@@ -225,6 +263,17 @@ func applyEDID(displayID uint32, args []string) {
 		must(err)
 		fmt.Printf("applied %s (%04x:%04x)\n", profile.File, profile.Target.Vendor, profile.Target.Product)
 	}
+}
+
+// clearEDID drops the override, on every panel unless one is named.
+func clearEDID(displayID uint32) {
+	if displayID != 0 {
+		must(ddc.ClearEDID(displayID))
+		fmt.Println("override cleared")
+		return
+	}
+	must(ddc.ClearAllEDID())
+	fmt.Println("every override cleared")
 }
 
 // showProfiles lists the built-in profiles and the panel each one belongs to.

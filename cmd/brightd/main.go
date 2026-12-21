@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"ddcbright/ddc"
@@ -367,6 +369,15 @@ func main() {
 			os.Exit(1)
 		}
 	}
+
+	// The override outlives the process, so say how to drop it.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-stop
+		fmt.Fprintln(os.Stderr, "\nstopped, the override stays; ./ddcbright edid-clear drops it")
+		os.Exit(0)
+	}()
 
 	for {
 		if display == 0 {

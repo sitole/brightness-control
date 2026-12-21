@@ -76,7 +76,7 @@ brightd -edid <file>
 ```
 
 - Controls: `luminance`, `contrast`, `volume`.
-- `edid-set` takes a built-in profile name without the `.txt` suffix, such as `10ac-a272-1-xdr`, or a file path. It refuses a profile built for a different panel.
+- `edid-set` takes a built-in profile name without the `.txt` suffix, such as `10ac-a272-1-xdr`, or a file path. It finds the panel the profile is built for and refuses a mismatch.
 - `brightd -edid <file>` uses one profile instead of the built-in ones.
 - CLI options go before the command: `-d <index>` selects the display; `--read-wait <ms>` sets the wait before reading a DDC reply.
 
@@ -111,7 +111,7 @@ brightd -edid <file>
 
 ## Restore
 
-Run `./ddcbright -d <index> edid-clear` to restore the original EDID, or unplug the display. `ddcbright list` shows the index.
+Run `./ddcbright edid-clear` to restore the original EDID on every display, or unplug the display. No display index is needed; `-d <index>` narrows it to one. `brightd` prints the same hint when it is stopped.
 
 ## License and credits
 

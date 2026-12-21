@@ -534,19 +534,29 @@ int ddc_relink(uint32_t display_id, uint32_t *out)
 	return 0;
 }
 
-// ddc_clear_edid drops the override and makes macOS read the panel again.
+// ddc_clear_edid drops the override and makes macOS read the panel again. An id
+// of 0 clears every panel, so a spoof can be dropped without knowing which
+// display it sits on.
 int ddc_clear_edid(uint32_t display_id)
 {
-	slot *s = find_slot(display_id);
-	if (!s)
+	if (slot_count < 0)
+		build_slots();
+
+	int cleared = 0;
+	for (int i = 0; i < slot_count; i++) {
+		if (display_id && slots[i].display_id != display_id)
+			continue;
+
+		IOAVServiceRef service = slot_service(&slots[i]);
+		if (!service)
+			continue;
+		if (!IOAVServiceSetVirtualEDIDMode(service, 0, NULL))
+			cleared++;
+	}
+
+	if (display_id && !cleared)
 		return -3;
-
-	IOAVServiceRef service = slot_service(s);
-	if (!service)
-		return -1;
-
-	IOReturn err = IOAVServiceSetVirtualEDIDMode(service, 0, NULL);
-	return err ? (int)err : 0;
+	return cleared ? 0 : -3;
 }
 
 void ddc_close(void)
