@@ -110,7 +110,7 @@ func list() {
 		fmt.Println("no external displays found")
 		return
 	}
-	for i, d := range displays {
+	for _, d := range displays {
 		fmt.Printf("[%d] %s (%s)\n", d.ID, orUnknown(d.ProductName), orUnknown(d.ANSerial))
 		if !d.Readable {
 			fmt.Println(" - EDID unreadable, DDC may not work")
