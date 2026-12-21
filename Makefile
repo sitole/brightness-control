@@ -55,8 +55,9 @@ install: daemon
 uninstall:
 	sh scripts/uninstall-agent.sh
 
+# The install already reloads the agent; a kick covers a job that was left alone.
 restart: install
-	launchctl kickstart -k "gui/$$UID/com.sitole.ddcbright"
+	launchctl kickstart -k "gui/$$UID/com.sitole.ddcbright" 2>/dev/null || true
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
 # signature on every build, which drops any permission grant.

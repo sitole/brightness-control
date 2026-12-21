@@ -11,13 +11,25 @@ log="$HOME/Library/Logs/ddcbright.log"
 test -x ./brightd || { echo 'no ./brightd, run make daemon first'; exit 1; }
 
 mkdir -p "$dir" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-cp ./brightd "$dir/brightd"
+# Replace the binary by rename: the running process keeps its own copy of the
+# old file, so it cannot be pulled out from under it.
+cp ./brightd "$dir/brightd.new"
+chmod +x "$dir/brightd.new"
+mv "$dir/brightd.new" "$dir/brightd"
 rm -f "$dir/edid.txt"
+
+# Unload the running job and wait until launchd has let the label go. Bootstrap
+# fails with EIO while the old job is still unloading.
+launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+i=0
+while launchctl print "gui/$UID/$label" >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ "$i" -ge 20 ] && break
+	sleep 0.25
+done
 : > "$log"
 
-launchctl bootout "gui/$UID/$label" 2>/dev/null || true
-
-cat > "$plist" <<EOF
+cat > "$plist.new" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -44,8 +56,19 @@ cat > "$plist" <<EOF
 </dict>
 </plist>
 EOF
+mv "$plist.new" "$plist"
 
-launchctl bootstrap "gui/$UID" "$plist"
+tries=0
+until launchctl bootstrap "gui/$UID" "$plist" 2>/dev/null; do
+	tries=$((tries + 1))
+	if [ "$tries" -ge 3 ]; then
+		launchctl load -w "$plist" 2>/dev/null && break
+		echo "could not load $label"
+		echo "state: launchctl print gui/$UID/$label"
+		exit 1
+	fi
+	sleep 1
+done
 
 echo "installed $label"
 echo "logs: $log"
