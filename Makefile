@@ -1,13 +1,21 @@
 BINARY := ddcbright
+SPIKE := hidspike
 IDENTIFIER := com.sitole.ddcbright
 GO ?= go
 
-.PHONY: build sign dev-sign clean
+.PHONY: build sign dev-sign spike clean
 
 build:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(BINARY) .
 	@echo "built ./$(BINARY) (ad-hoc signed by sign target)"
+
+# The HID spike has no permission needs; it only has to be signed at all
+# because an unsigned binary changes signature on every build.
+spike:
+	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(SPIKE) ./cmd/hidspike
+	codesign --force --sign - --identifier $(IDENTIFIER).spike $(SPIKE)
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
 # signature on every build, which drops any permission grant.
@@ -23,4 +31,4 @@ dev-sign: build
 	codesign --verify --verbose=1 $(BINARY)
 
 clean:
-	rm -f $(BINARY)
+	rm -f $(BINARY) $(SPIKE)
