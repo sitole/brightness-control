@@ -144,6 +144,25 @@ func Identity(displayID uint32) (vendor, model, serial uint32, err error) {
 	return uint32(v), uint32(m), uint32(s), nil
 }
 
+// Brightness reports whether macOS controls brightness for the display and the
+// value it holds. -1 means the private framework is missing.
+func Brightness(displayID uint32) (can bool, value float32, err error) {
+	var c C.int
+	var v C.float
+	if C.ddc_brightness(C.uint32_t(displayID), &c, &v) != 0 {
+		return false, -1, errors.New("DisplayServices framework not available")
+	}
+	return c == 1, float32(v), nil
+}
+
+// SetBrightness writes through the same path the system slider uses.
+func SetBrightness(displayID uint32, value float32) error {
+	if rc := C.ddc_set_brightness(C.uint32_t(displayID), C.float(value)); rc != 0 {
+		return fmt.Errorf("DisplayServicesSetBrightness: %d", int(rc))
+	}
+	return nil
+}
+
 // ClearEDID drops the override.
 func ClearEDID(displayID uint32) error {
 	switch rc := C.ddc_clear_edid(C.uint32_t(displayID)); rc {

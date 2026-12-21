@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -448,6 +449,54 @@ int ddc_identity(uint32_t display_id, uint32_t *vendor, uint32_t *model, uint32_
 		return 0;
 	}
 	return -1;
+}
+
+typedef bool (*ds_can_fn)(uint32_t);
+typedef int (*ds_get_fn)(uint32_t, float *);
+typedef int (*ds_set_fn)(uint32_t, float);
+
+static ds_can_fn ds_can;
+static ds_get_fn ds_get;
+static ds_set_fn ds_set;
+static bool ds_loaded;
+
+// DisplayServices is what the system slider itself calls. It is private, so load
+// it lazily and keep the binary free of a link dependency on it.
+static bool load_display_services(void)
+{
+	if (ds_loaded)
+		return ds_can != NULL;
+	ds_loaded = true;
+
+	void *lib = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY);
+	if (!lib)
+		return false;
+
+	ds_can = (ds_can_fn)dlsym(lib, "DisplayServicesCanChangeBrightness");
+	ds_get = (ds_get_fn)dlsym(lib, "DisplayServicesGetBrightness");
+	ds_set = (ds_set_fn)dlsym(lib, "DisplayServicesSetBrightness");
+	return ds_can != NULL;
+}
+
+// ddc_brightness reports whether macOS drives brightness for the display and its
+// current value, which says whether a slider is wired to anything.
+int ddc_brightness(uint32_t display_id, int *can, float *value)
+{
+	if (!load_display_services())
+		return -1;
+
+	*can = ds_can(display_id) ? 1 : 0;
+	*value = -1;
+	if (*can && ds_get && ds_get(display_id, value) != 0)
+		*value = -1;
+	return 0;
+}
+
+int ddc_set_brightness(uint32_t display_id, float value)
+{
+	if (!load_display_services() || !ds_set)
+		return -1;
+	return ds_set(display_id, value);
 }
 
 // ddc_clear_edid drops the override and makes macOS read the panel again.

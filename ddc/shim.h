@@ -32,6 +32,8 @@ int ddc_edid(uint32_t display_id, uint8_t *out, int max);
 int ddc_set_edid(uint32_t display_id, uint8_t *edid, int len);
 int ddc_clear_edid(uint32_t display_id);
 int ddc_identity(uint32_t display_id, uint32_t *vendor, uint32_t *model, uint32_t *serial);
+int ddc_brightness(uint32_t display_id, int *can, float *value);
+int ddc_set_brightness(uint32_t display_id, float value);
 void ddc_close(void);
 
 #endif

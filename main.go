@@ -29,6 +29,8 @@ commands:
   edid-set <file>               make macOS see the panel as that EDID
   edid-clear                    drop the overlay and re-read the panel
   identity                      print what macOS vs the panel reports
+  bright                        what macOS thinks the brightness is
+  bright-set <0..1>             write brightness through the system path
 
 controls: luminance, contrast, volume
 
@@ -84,6 +86,12 @@ parsed:
 		return
 	case "identity":
 		showIdentity(displayFlag)
+		return
+	case "bright":
+		showBrightness(displayFlag)
+		return
+	case "bright-set":
+		setBrightness(displayFlag, args)
 		return
 	}
 
@@ -174,13 +182,36 @@ func showIdentity(displayID uint32) {
 	}
 
 	fmt.Printf("macOS    vendor 0x%04x product 0x%04x serial 0x%08x\n", vendor, model, serial)
-	fmt.Printf("panel    vendor 0x%04x product 0x%04x serial 0x%08x\n",
+	fmt.Printf("DCP      vendor 0x%04x product 0x%04x serial 0x%08x\n",
 		uint16(physical[8])<<8|uint16(physical[9]),
 		uint16(physical[10])|uint16(physical[11])<<8,
 		uint32(physical[12])|uint32(physical[13])<<8|uint32(physical[14])<<16|uint32(physical[15])<<24)
-	if vendor == uint32(physical[8])<<8|uint32(physical[9]) {
+	if vendor == 0x10ac {
 		fmt.Println("macOS has not taken the override")
 	}
+}
+
+func showBrightness(displayID uint32) {
+	can, value, err := ddc.Brightness(displayID)
+	must(err)
+	fmt.Printf("macOS can change brightness: %v\n", can)
+	if can {
+		fmt.Printf("macOS brightness: %.3f\n", value)
+	}
+	fmt.Printf("luminance: ")
+	run("get", displayID, ddc.Luminance, nil)
+}
+
+func setBrightness(displayID uint32, args []string) {
+	if len(args) < 2 {
+		fail("usage: bright-set <0..1>")
+	}
+	v, err := strconv.ParseFloat(args[1], 32)
+	if err != nil || v < 0 || v > 1 {
+		fail("brightness must be 0 to 1")
+	}
+	must(ddc.SetBrightness(displayID, float32(v)))
+	fmt.Printf("macOS brightness %.3f\n", v)
 }
 
 func parseHex(s string) ([]byte, error) {
