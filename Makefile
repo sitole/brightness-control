@@ -1,10 +1,12 @@
 BINARY := ddcbright
 IDENTIFIER := com.sitole.ddcbright
+GO ?= go
 
 .PHONY: build sign dev-sign clean
 
 build:
-	CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o $(BINARY) .
+	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(BINARY) .
 	@echo "built ./$(BINARY) (ad-hoc signed by sign target)"
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
