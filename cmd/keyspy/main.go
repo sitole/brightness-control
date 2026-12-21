@@ -4,18 +4,14 @@
 // F1/F2 bare, with Control, and in clamshell.
 package main
 
-/*
-#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices
-#include "tap.h"
-*/
-import "C"
-
 import (
 	"fmt"
 	"os"
 	"runtime"
 	"strconv"
 	"time"
+
+	"ddcbright/keytap"
 )
 
 func main() {
@@ -28,14 +24,14 @@ func main() {
 
 	runtime.LockOSThread()
 
-	if C.tap_trusted(0) != 0 {
+	if !keytap.Trusted(false) {
 		fmt.Fprintln(os.Stderr, "not trusted by this signature")
 		fmt.Fprintln(os.Stderr, "System Settings -> Privacy & Security -> System & App Protection Override")
 		fmt.Fprintln(os.Stderr, "switch keyspy on, waiting 60s")
-		C.tap_trusted(1)
+		keytap.Trusted(true)
 		for i := 0; ; i++ {
 			time.Sleep(time.Second)
-			if C.tap_trusted(0) == 0 {
+			if keytap.Trusted(false) {
 				fmt.Fprintln(os.Stderr, "granted")
 				break
 			}
@@ -49,15 +45,32 @@ func main() {
 		}
 	}
 
-	fmt.Printf("listening %ds, press keys now\n", seconds)
-	if rc := C.tap_run(C.int(seconds)); rc != 0 {
-		fmt.Fprintln(os.Stderr, "CGEventTapCreate failed: no permission for this binary")
+	seen := 0
+	if err := keytap.Start(func(e keytap.Event) bool {
+		seen++
+		if e.Kind == keytap.SysDefined {
+			state := "up"
+			if e.Down {
+				state = "down"
+			}
+			fmt.Printf("sysdefined key=%d %s\n", e.Code, state)
+			return false
+		}
+		if e.Down {
+			fmt.Printf("keydown keycode=%d flags=0x%x\n", e.Code, e.Flags)
+		}
+		return false
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, "CGEventTapCreate failed: still no permission for this binary")
 		os.Exit(1)
 	}
 
-	count := int(C.tap_count())
-	fmt.Printf("%d events seen\n", count)
-	if count == 0 {
+	fmt.Printf("listening %ds, press keys now\n", seconds)
+	time.AfterFunc(time.Duration(seconds)*time.Second, keytap.Stop)
+	keytap.Spin()
+
+	fmt.Printf("%d events seen\n", seen)
+	if seen == 0 {
 		os.Exit(2)
 	}
 }

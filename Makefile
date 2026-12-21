@@ -1,13 +1,14 @@
 BINARY := ddcbright
 SPIKE := hidspike
 KEYS := keyspy
+DAEMON := brightd
 IDENTIFIER := com.sitole.ddcbright
 GO ?= go
 
 # Use the stable self-signed identity when it exists; ad-hoc loses the grant.
 SIGN_ID := $(shell security find-identity -v -p codesigning 2>/dev/null | grep -q '"ddc-dev"' && echo ddc-dev || echo -)
 
-.PHONY: build cert sign dev-sign spike spike-ent keyspy clean
+.PHONY: build cert sign dev-sign spike spike-ent keyspy daemon clean
 
 build:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
@@ -39,6 +40,12 @@ keyspy:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(KEYS) ./cmd/keyspy
 	codesign --force --sign "$(or $(IDENTITY),$(SIGN_ID))" --identifier $(IDENTIFIER).keyspy $(KEYS)
+	@echo "signed with $(or $(IDENTITY),$(SIGN_ID))"
+
+daemon:
+	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(DAEMON) ./cmd/brightd
+	codesign --force --sign "$(or $(IDENTITY),$(SIGN_ID))" --identifier $(IDENTIFIER).daemon $(DAEMON)
 	@echo "signed with $(or $(IDENTITY),$(SIGN_ID))"
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
