@@ -5,6 +5,7 @@
 #include <IOKit/hid/IOHIDLib.h>
 #include <IOKit/hid/IOHIDKeys.h>
 #include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -14,6 +15,13 @@
 typedef struct __IOHIDUserDevice *IOHIDUserDeviceRef;
 typedef void (*SetReportCallback)(void *context, IOReturn result, void *sender, IOHIDReportType type,
 				  uint32_t reportID, uint8_t *report, CFIndex reportLength);
+typedef IOHIDUserDeviceRef (*CreateWithOptionsFn)(CFAllocatorRef allocator, CFDictionaryRef properties,
+						 IOOptionBits options);
+
+static CFTypeRef dlsym_cf(const char *name)
+{
+	return (CFTypeRef)dlsym(RTLD_DEFAULT, name);
+}
 
 extern IOHIDUserDeviceRef IOHIDUserDeviceCreate(CFAllocatorRef allocator, CFDictionaryRef properties);
 extern IOReturn IOHIDUserDeviceHandleReport(IOHIDUserDeviceRef device, uint8_t *report, CFIndex length);
@@ -76,9 +84,15 @@ int spike_start(void)
 	CFTypeRef product = num(0x1114);
 	CFTypeRef usagePage = num(0x80);
 	CFTypeRef usage = num(0x01);
+	CFTypeRef version = num(0x0001);
+	CFTypeRef interval = num(1000);
+	CFTypeRef timeout = num(5000000);
 
 	CFDictionarySetValue(props, CFSTR(kIOHIDVendorIDKey), vendor);
 	CFDictionarySetValue(props, CFSTR(kIOHIDProductIDKey), product);
+	CFDictionarySetValue(props, CFSTR(kIOHIDVersionNumberKey), version);
+	CFDictionarySetValue(props, CFSTR(kIOHIDReportIntervalKey), interval);
+	CFDictionarySetValue(props, CFSTR(kIOHIDRequestTimeoutKey), timeout);
 	CFDictionarySetValue(props, CFSTR(kIOHIDPrimaryUsagePageKey), usagePage);
 	CFDictionarySetValue(props, CFSTR(kIOHIDPrimaryUsageKey), usage);
 	CFDictionarySetValue(props, CFSTR(kIOHIDProductKey), CFSTR("DDC Brightness Device"));
@@ -87,8 +101,25 @@ int spike_start(void)
 	CFDictionarySetValue(props, CFSTR(kIOHIDTransportKey), CFSTR("USB"));
 
 	device = IOHIDUserDeviceCreate(kCFAllocatorDefault, props);
+	if (!device) {
+		// Newer SDKs expose an options-carrying variant; same device, explicit flags.
+		CFTypeRef symbol = dlsym_cf("IOHIDUserDeviceCreateWithOptions");
+		if (symbol) {
+			CreateWithOptionsFn create = (CreateWithOptionsFn)symbol;
+			device = create(kCFAllocatorDefault, props, 0);
+		}
+	}
+
 	CFRelease(desc);
 	CFRelease(props);
+	CFRelease(vendor);
+	CFRelease(product);
+	CFRelease(usagePage);
+	CFRelease(usage);
+	CFRelease(version);
+	CFRelease(interval);
+	CFRelease(timeout);
+
 	if (!device)
 		return 2;
 

@@ -17,8 +17,13 @@ import (
 )
 
 func runSpike() error {
-	if rc := C.spike_start(); rc != 0 {
-		return fmt.Errorf("IOHIDUserDeviceCreate failed: 0x%x", int32(rc))
+	rc := C.spike_start()
+	switch rc {
+	case 0:
+	case 2:
+		return fmt.Errorf("IOHIDUserDeviceCreate refused the device (entitlement or property problem)")
+	default:
+		return fmt.Errorf("spike_start failed: %d", int(rc))
 	}
 	C.spike_run()
 	return nil

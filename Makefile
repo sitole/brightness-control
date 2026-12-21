@@ -15,7 +15,8 @@ build:
 spike:
 	@command -v $(GO) >/dev/null || { echo 'go not found: brew install go'; exit 1; }
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(SPIKE) ./cmd/hidspike
-	codesign --force --sign - --identifier $(IDENTIFIER).spike $(SPIKE)
+	codesign --force --sign - --entitlements cmd/hidspike/hidspike.entitlements --identifier $(IDENTIFIER).spike $(SPIKE)
+	codesign -d --entitlements - $(SPIKE)
 
 # Ad-hoc signature. Needed at all because an unsigned binary gets a different
 # signature on every build, which drops any permission grant.
