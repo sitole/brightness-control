@@ -8,10 +8,13 @@ dir="$HOME/Library/Application Support/ddcbright"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$HOME/Library/Logs/ddcbright.log"
 
+profile=${EDID_PROFILE:-profiles/dell-s2725qc-as-xdr.txt}
 test -x ./brightd || { echo 'no ./brightd, run make daemon first'; exit 1; }
+test -f "$profile" || { echo "no $profile"; exit 1; }
 
 mkdir -p "$dir" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 cp ./brightd "$dir/brightd"
+cp "$profile" "$dir/edid.txt"
 : > "$log"
 
 launchctl bootout "gui/$UID/$label" 2>/dev/null || true
@@ -26,6 +29,8 @@ cat > "$plist" <<EOF
 	<key>ProgramArguments</key>
 	<array>
 		<string>$dir/brightd</string>
+		<string>-edid</string>
+		<string>$dir/edid.txt</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -49,8 +54,5 @@ launchctl bootstrap "gui/$UID" "$plist"
 echo "installed $label"
 echo "logs: $log"
 echo
-echo "grant accessibility to this exact path, once:"
-echo "  $dir/brightd"
-echo
-echo "grants do not carry over from the build tree, the path differs"
+echo "reapplies $profile after sleep, replug and reboot"
 tail -n 3 "$log" 2>/dev/null || true

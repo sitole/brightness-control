@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ddcbright/ddc"
+	"ddcbright/edid"
 )
 
 var controls = map[string]uint8{
@@ -136,14 +137,14 @@ func run(command string, displayID uint32, control uint8, args []string) {
 }
 
 func dumpEDID(displayID uint32) {
-	edid, err := ddc.EDID(displayID)
+	image, err := ddc.EDID(displayID)
 	must(err)
-	if len(edid)%128 != 0 || len(edid) > 1024 {
-		fail("unexpected EDID length %d", len(edid))
+	if len(image)%128 != 0 || len(image) > 1024 {
+		fail("unexpected EDID length %d", len(image))
 	}
-	fmt.Fprintf(os.Stderr, "%d bytes, %d blocks\n", len(edid), len(edid)/128)
-	for i := 0; i < len(edid); i += 16 {
-		fmt.Printf("% x\n", edid[i:i+16])
+	fmt.Fprintf(os.Stderr, "%d bytes, %d blocks\n", len(image), len(image)/128)
+	for i := 0; i < len(image); i += 16 {
+		fmt.Printf("% x\n", image[i:i+16])
 	}
 }
 
@@ -154,17 +155,16 @@ func applyEDID(displayID uint32, args []string) {
 	raw, err := os.ReadFile(args[1])
 	must(err)
 
-	edid, err := parseHex(string(raw))
-	must(err)
-	if len(edid)%128 != 0 || len(edid) > 1024 {
-		fail("%s holds %d EDID bytes, want a multiple of 128", args[1], len(edid))
+	image, err := edid.Parse(raw)
+	if err != nil {
+		fail("%s: %v", args[1], err)
 	}
 
-	if err := ddc.SetEDID(displayID, edid); errors.Is(err, ddc.ErrNotApplied) {
+	if err := ddc.SetEDID(displayID, image); errors.Is(err, ddc.ErrNotApplied) {
 		fmt.Println("applied, but macOS still answers with the panel EDID")
 	} else {
 		must(err)
-		fmt.Printf("applied %d EDID bytes\n", len(edid))
+		fmt.Printf("applied %d EDID bytes\n", len(image))
 	}
 }
 
@@ -212,19 +212,6 @@ func setBrightness(displayID uint32, args []string) {
 	}
 	must(ddc.SetBrightness(displayID, float32(v)))
 	fmt.Printf("macOS brightness %.3f\n", v)
-}
-
-func parseHex(s string) ([]byte, error) {
-	fields := strings.Fields(s)
-	out := make([]byte, 0, len(fields))
-	for _, f := range fields {
-		v, err := strconv.ParseUint(f, 16, 8)
-		if err != nil {
-			return nil, fmt.Errorf("bad hex byte %q", f)
-		}
-		out = append(out, byte(v))
-	}
-	return out, nil
 }
 
 func list() {

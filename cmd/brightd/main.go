@@ -1,89 +1,52 @@
 //go:build darwin
 
-// brightd turns the brightness keys into DDC/CI writes on the built-in display's
-// behalf. It swallows only the keys it handles, so nothing else sees them.
+// brightd mirrors the brightness macOS holds for a display onto the panel over
+// DDC/CI. macOS gets brightness controls from the spoofed EDID but has no way to
+// send them, so the value is read back and written to the panel instead.
 package main
 
 import (
+	"flag"
 	"fmt"
+	"math"
 	"os"
-	"runtime"
-	"sync/atomic"
 	"time"
 
 	"ddcbright/ddc"
-	"ddcbright/keytap"
+	"ddcbright/edid"
 )
 
-// Pseudo-keycodes macOS uses for the media brightness keys.
-const (
-	keyUp   = 144
-	keyDown = 145
-)
+// Reading the system value is a property read; 100 ms is fast enough to feel
+// immediate and slow enough not to write the panel during every drag step.
+const pollInterval = 100 * time.Millisecond
 
-// NX key types, in case a press ever arrives as a media event instead.
-const (
-	nxBrightnessUp   = 2
-	nxBrightnessDown = 3
-)
-
-// DDC writes are slow and a held key repeats, so writes are coalesced to at
-// most one per interval and the intermediate steps are merged.
-const writeInterval = 150 * time.Millisecond
-
-// The keys fire a press per step, so one step per press is what a user expects.
-const step = 5
+// Apple vendor code, as patched into the EDID. When the display answers with it
+// the override is already in place and only the mirror loop is needed.
+const appleVendor = 0x0610
 
 var (
-	pending int32
-	wake    = make(chan struct{}, 1)
-	display uint32
-	value   uint16
-	max     uint16
+	display  uint32
+	value    uint16
+	max      uint16
+	last     float32
+	haveLast bool
+	profile  *[]byte
 )
 
-func enqueue(delta int) {
-	atomic.AddInt32(&pending, int32(delta))
-	select {
-	case wake <- struct{}{}:
-	default:
+// applyEDID puts the profile back after the spoof was dropped by sleep, replug
+// or reboot.
+func applyEDID() error {
+	if profile == nil {
+		return nil
 	}
-}
-
-func clamp(v int) uint16 {
-	if v < 0 {
-		return 0
+	if vendor, _, _, err := ddc.Identity(display); err == nil && vendor == appleVendor {
+		return nil
 	}
-	if uint16(v) > max {
-		return max
+	if err := ddc.SetEDID(display, *profile); err != nil {
+		return err
 	}
-	return uint16(v)
-}
-
-func apply(delta int) {
-	next := clamp(int(value) + delta)
-	if next == value {
-		return
-	}
-	if err := ddc.Set(display, ddc.Luminance, next); err != nil {
-		fmt.Fprintf(os.Stderr, "write failed: %v\n", err)
-		if cur, _, err := ddc.Get(display, ddc.Luminance); err == nil {
-			value = cur
-		}
-		return
-	}
-	value = next
-	fmt.Printf("luminance %d\n", value)
-}
-
-func worker() {
-	for range wake {
-		time.Sleep(writeInterval)
-		delta := int(atomic.SwapInt32(&pending, 0))
-		if delta != 0 {
-			apply(delta)
-		}
-	}
+	fmt.Println("EDID reapplied")
+	return nil
 }
 
 func resolve() error {
@@ -95,56 +58,82 @@ func resolve() error {
 		if !d.Readable {
 			continue
 		}
-		display = d.ID
-		cur, mx, err := ddc.Get(display, ddc.Luminance)
+		cur, mx, err := ddc.Get(d.ID, ddc.Luminance)
 		if err != nil {
-			return fmt.Errorf("%s does not answer luminance: %w", d.ProductName, err)
+			continue
 		}
-		value, max = cur, mx
+		if can, _, err := ddc.Brightness(d.ID); err != nil || !can {
+			continue
+		}
+		display, value, max = d.ID, cur, mx
 		fmt.Printf("%s (%s), luminance %d of %d\n", d.ProductName, d.ANSerial, value, max)
 		return nil
 	}
-	return ddc.ErrNoDisplay
+	return fmt.Errorf("no display with both DDC and a macOS brightness control: %w", ddc.ErrNoDisplay)
+}
+
+func write(v float32) {
+	last, haveLast = v, true
+	target := uint16(math.Round(float64(v) * float64(max)))
+	if target > max {
+		target = max
+	}
+	if target == value {
+		return
+	}
+	if err := ddc.Set(display, ddc.Luminance, target); err != nil {
+		fmt.Fprintf(os.Stderr, "write failed: %v\n", err)
+		if cur, _, err := ddc.Get(display, ddc.Luminance); err == nil {
+			value = cur
+		}
+		haveLast = false
+		return
+	}
+	value = target
+	fmt.Printf("luminance %d\n", value)
 }
 
 func main() {
-	runtime.LockOSThread()
+	edidPath := flag.String("edid", "", "EDID profile to keep applied")
+	flag.Parse()
+
+	if *edidPath != "" {
+		raw, err := os.ReadFile(*edidPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		image, err := edid.Parse(raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", *edidPath, err)
+			os.Exit(1)
+		}
+		profile = &image
+	}
 
 	if err := resolve(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 
-	if err := keytap.Start(func(e keytap.Event) bool {
-		if !e.Down {
-			return false
+	// The spoof is dropped on sleep, replug and reboot, so the display can vanish
+	// under us. Reapply and re-resolve instead of exiting.
+	for {
+		if err := applyEDID(); err != nil {
+			fmt.Fprintf(os.Stderr, "edid: %v\n", err)
 		}
-		if e.Kind == keytap.SysDefined {
-			switch e.Code {
-			case nxBrightnessUp:
-				enqueue(step)
-				return true
-			case nxBrightnessDown:
-				enqueue(-step)
-				return true
-			}
-			return false
-		}
-		switch e.Code {
-		case keyUp:
-			enqueue(step)
-			return true
-		case keyDown:
-			enqueue(-step)
-			return true
-		}
-		return false
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "%v, needs the accessibility grant\n", err)
-		os.Exit(1)
-	}
 
-	go worker()
-	fmt.Println("brightd ready, ctrl-c to stop")
-	keytap.Spin()
+		can, v, err := ddc.Brightness(display)
+		if err != nil || !can {
+			time.Sleep(time.Second)
+			if err := resolve(); err == nil {
+				haveLast = false
+			}
+			continue
+		}
+		if !haveLast || v != last {
+			write(v)
+		}
+		time.Sleep(pollInterval)
+	}
 }
