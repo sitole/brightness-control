@@ -12,6 +12,7 @@ typedef CFTypeRef IOAVServiceRef;
 extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
 extern IOReturn IOAVServiceReadI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
 extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
+extern IOReturn IOAVServiceCopyEDID(IOAVServiceRef service, CFDataRef *edid);
 extern IOReturn IOAVServiceSetVirtualEDIDMode(IOAVServiceRef service, uint32_t mode, CFDataRef edid);
 
 #define DDC_CHIP_ADDRESS 0x37
@@ -411,7 +412,42 @@ int ddc_set_edid(uint32_t display_id, uint8_t *edid, int len)
 	if (held)
 		CFRelease(held);
 	held = data;
-	return 0;
+
+	// Read the EDID back the way the display stack does. 2 means the call said
+	// success but the DCP still answers with the panel's own bytes. The switch
+	// is not instantaneous, so give the link a moment before asking.
+	usleep(300000);
+	CFDataRef now = NULL;
+	if (IOAVServiceCopyEDID(service, &now) != kIOReturnSuccess || !now)
+		return 0;
+
+	int same = 1;
+	if (CFDataGetLength(now) != len)
+		same = 0;
+	else
+		same = memcmp(CFDataGetBytePtr(now), edid, (size_t)len) == 0;
+	CFRelease(now);
+	return same ? 0 : 2;
+}
+
+// ddc_identity reports what macOS currently believes the display is.
+int ddc_identity(uint32_t display_id, uint32_t *vendor, uint32_t *model, uint32_t *serial)
+{
+	CGDirectDisplayID ids[DDC_MAX_DISPLAYS];
+	CGDisplayCount count = 0;
+
+	if (CGGetOnlineDisplayList(DDC_MAX_DISPLAYS, ids, &count) != kCGErrorSuccess)
+		return -1;
+
+	for (CGDisplayCount i = 0; i < count; i++) {
+		if (ids[i] != display_id)
+			continue;
+		*vendor = CGDisplayVendorNumber(display_id);
+		*model = CGDisplayModelNumber(display_id);
+		*serial = CGDisplaySerialNumber(display_id);
+		return 0;
+	}
+	return -1;
 }
 
 // ddc_clear_edid drops the override and makes macOS read the panel again.

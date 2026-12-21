@@ -22,6 +22,7 @@ var (
 	ErrUnsupported  = errors.New("display does not support this control")
 	ErrTransport    = errors.New("ddc communication failure")
 	ErrNoValidReply = errors.New("no valid reply")
+	ErrNotApplied   = errors.New("display stack still reports the old EDID")
 )
 
 const (
@@ -123,6 +124,8 @@ func SetEDID(displayID uint32, edid []byte) error {
 	switch rc := C.ddc_set_edid(C.uint32_t(displayID), (*C.uint8_t)(&edid[0]), C.int(len(edid))); rc {
 	case 0:
 		return nil
+	case 2:
+		return ErrNotApplied
 	case -3:
 		return ErrNoDisplay
 	case 1:
@@ -130,6 +133,15 @@ func SetEDID(displayID uint32, edid []byte) error {
 	default:
 		return fmt.Errorf("IOAVServiceSetVirtualEDIDMode: 0x%x", int32(rc))
 	}
+}
+
+// Identity returns the vendor, model and serial macOS currently reports.
+func Identity(displayID uint32) (vendor, model, serial uint32, err error) {
+	var v, m, s C.uint32_t
+	if C.ddc_identity(C.uint32_t(displayID), &v, &m, &s) != 0 {
+		return 0, 0, 0, ErrNoDisplay
+	}
+	return uint32(v), uint32(m), uint32(s), nil
 }
 
 // ClearEDID drops the override.

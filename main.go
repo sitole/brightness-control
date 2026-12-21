@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -27,6 +28,7 @@ commands:
   edid                          print the raw EDID as hex
   edid-set <file>               make macOS see the panel as that EDID
   edid-clear                    drop the overlay and re-read the panel
+  identity                      print what macOS vs the panel reports
 
 controls: luminance, contrast, volume
 
@@ -79,6 +81,9 @@ parsed:
 	case "edid-clear":
 		must(ddc.ClearEDID(displayFlag))
 		fmt.Println("override cleared")
+		return
+	case "identity":
+		showIdentity(displayFlag)
 		return
 	}
 
@@ -147,8 +152,35 @@ func applyEDID(displayID uint32, args []string) {
 		fail("%s holds %d EDID bytes, want a multiple of 128", args[1], len(edid))
 	}
 
-	must(ddc.SetEDID(displayID, edid))
-	fmt.Printf("applied %d EDID bytes\n", len(edid))
+	if err := ddc.SetEDID(displayID, edid); errors.Is(err, ddc.ErrNotApplied) {
+		fmt.Println("applied, but macOS still answers with the panel EDID")
+	} else {
+		must(err)
+		fmt.Printf("applied %d EDID bytes\n", len(edid))
+	}
+}
+
+// showIdentity prints what macOS reports next to what the panel itself answers,
+// so a spoofed EDID can be told apart from a dropped one.
+func showIdentity(displayID uint32) {
+	vendor, model, serial, err := ddc.Identity(displayID)
+	if err != nil {
+		fail("display %d: %v", displayID, err)
+	}
+
+	physical, err := ddc.EDID(displayID)
+	if err != nil {
+		fail("display %d: %v", displayID, err)
+	}
+
+	fmt.Printf("macOS    vendor 0x%04x product 0x%04x serial 0x%08x\n", vendor, model, serial)
+	fmt.Printf("panel    vendor 0x%04x product 0x%04x serial 0x%08x\n",
+		uint16(physical[8])<<8|uint16(physical[9]),
+		uint16(physical[10])|uint16(physical[11])<<8,
+		uint32(physical[12])|uint32(physical[13])<<8|uint32(physical[14])<<16|uint32(physical[15])<<24)
+	if vendor == uint32(physical[8])<<8|uint32(physical[9]) {
+		fmt.Println("macOS has not taken the override")
+	}
 }
 
 func parseHex(s string) ([]byte, error) {
