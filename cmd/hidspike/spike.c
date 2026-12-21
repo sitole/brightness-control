@@ -12,11 +12,13 @@
 
 #define HAS_IOHIDUSERDEVICE 1
 typedef struct __IOHIDUserDevice *IOHIDUserDeviceRef;
+typedef void (*SetReportCallback)(void *context, IOReturn result, void *sender, IOHIDReportType type,
+				  uint32_t reportID, uint8_t *report, CFIndex reportLength);
 
 extern IOHIDUserDeviceRef IOHIDUserDeviceCreate(CFAllocatorRef allocator, CFDictionaryRef properties);
 extern IOReturn IOHIDUserDeviceHandleReport(IOHIDUserDeviceRef device, uint8_t *report, CFIndex length);
 extern void IOHIDUserDeviceScheduleWithRunLoop(IOHIDUserDeviceRef device, CFRunLoopRef runLoop, CFStringRef mode);
-extern IOReturn IOHIDUserDeviceRegisterSetReportCallback(IOHIDUserDeviceRef device, IOHIDCallback callback, void *context);
+extern IOReturn IOHIDUserDeviceRegisterSetReportCallback(IOHIDUserDeviceRef device, SetReportCallback callback, void *context);
 
 void goSetReport(uint32_t reportID, void *data, int length);
 void goGetReport(uint32_t reportID, void *data, int length);
