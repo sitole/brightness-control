@@ -11,6 +11,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -26,10 +27,12 @@ import (
 // immediate and slow enough not to write the panel during every drag step.
 const pollInterval = 100 * time.Millisecond
 
-// How long to wait before looking for a display again, and before giving up on
-// one that does not come back from a spoof.
+// How long to wait before looking for a display again, how long the panel gets to
+// come back from an override, and how long a brightness control then gets to
+// appear on it.
 const idleInterval = time.Second
-const giveUpAfter = 6 * time.Second
+const linkAfter = 10 * time.Second
+const giveUpAfter = 10 * time.Second
 
 var (
 	display  uint32
@@ -86,18 +89,46 @@ func pick() error {
 	return use(*best)
 }
 
-func use(d ddc.Display) error {
+// keyOf names a display by data that survives an override: the name and serial
+// macOS reports stay the panel's own.
+func keyOf(d ddc.Display) (string, uint16, uint16, error) {
 	live, err := ddc.EDID(d.ID)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	vendor, product := edid.Identity(live)
+	serial := uint32(live[12]) | uint32(live[13])<<8 | uint32(live[14])<<16 | uint32(live[15])<<24
+	return fmt.Sprintf("%s:%08x", d.ProductName, serial), vendor, product, nil
+}
+
+func use(d ddc.Display) error {
+	key, vendor, product, err := keyOf(d)
 	if err != nil {
 		return err
 	}
-	vendor, product := edid.Identity(live)
-
-	// The name and serial survive a spoof, so they identify the panel across it.
-	serial := uint32(live[12]) | uint32(live[13])<<8 | uint32(live[14])<<16 | uint32(live[15])<<24
-	display, panel, haveLast = d.ID, fmt.Sprintf("%s:%08x", d.ProductName, serial), false
+	display, panel, haveLast = d.ID, key, false
 	fmt.Printf("%s (%s) %04x:%04x\n", d.ProductName, d.ANSerial, vendor, product)
 	return nil
+}
+
+// resolve finds the panel again after macOS gave it a fresh registry entry.
+func resolve() bool {
+	ddc.Refresh()
+
+	displays, err := ddc.List()
+	if err != nil {
+		return false
+	}
+	for _, d := range displays {
+		if !d.Readable {
+			continue
+		}
+		if key, _, _, err := keyOf(d); err == nil && key == panel {
+			display = d.ID
+			return true
+		}
+	}
+	return false
 }
 
 func controls(id uint32) bool {
@@ -136,6 +167,31 @@ func tries(vendor, product uint16) ([]profiles.Profile, error) {
 	return profiles.For(vendor, product)
 }
 
+// relink waits for macOS to publish the display again after an override changed
+// its identity, and points the display id at it. The id from before the override
+// stops resolving, so this has to happen before the panel is used again.
+func relink() bool {
+	deadline := time.Now().Add(linkAfter)
+	for time.Now().Before(deadline) {
+		id, err := ddc.Relink(display)
+		switch {
+		case err == nil:
+			display = id
+			fmt.Printf("re-linked as display %d\n", id)
+			return true
+		case errors.Is(err, ddc.ErrNoDisplay):
+			// The panel got a fresh registry entry, so the old slot is gone.
+			if resolve() {
+				fmt.Printf("panel found again as display %d\n", display)
+				return true
+			}
+			return false
+		}
+		time.Sleep(idleInterval)
+	}
+	return false
+}
+
 // settle waits for the display to answer with a brightness control and loads the
 // luminance range once it does.
 func settle() bool {
@@ -147,6 +203,7 @@ func settle() bool {
 		}
 		cur, mx, err := ddc.Get(display, ddc.Luminance)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "brightness control but no DDC reply: %v\n", err)
 			time.Sleep(idleInterval)
 			continue
 		}
@@ -164,13 +221,16 @@ func settle() bool {
 	return false
 }
 
-// drop removes the override and reloads the panel's own EDID. The link can go
-// down with an override, so this runs before anything else is tried.
+// drop removes the override and reloads the panel's own EDID. Removing the
+// override changes the identity back, so the display is followed again.
 func drop() ([]byte, uint16, uint16, error) {
 	if err := ddc.ClearEDID(display); err != nil {
 		fmt.Fprintf(os.Stderr, "edid clear: %v\n", err)
 	}
 	time.Sleep(idleInterval)
+	if !relink() {
+		return nil, 0, 0, ddc.ErrNoDisplay
+	}
 	return read()
 }
 
@@ -245,7 +305,7 @@ func prepare() bool {
 			continue
 		}
 		fmt.Printf("applied %s\n", p.File)
-		if settle() {
+		if relink() && settle() {
 			return true
 		}
 		fmt.Fprintf(os.Stderr, "%s did not take, dropping it\n", p.File)

@@ -114,26 +114,30 @@ static int read_edid(IOAVServiceRef service, uint8_t *edid)
 	return edid_valid(edid) ? 0 : -1;
 }
 
-static void match_display_ids(ddc_display *sinks, int count)
+// cg_id_for finds the online display with that identity. 0 means none.
+static uint32_t cg_id_for(uint16_t vendor, uint16_t model, uint32_t serial)
 {
 	CGDirectDisplayID ids[DDC_MAX_DISPLAYS];
 	CGDisplayCount id_count = 0;
+	uint32_t found = 0;
 
 	if (CGGetOnlineDisplayList(DDC_MAX_DISPLAYS, ids, &id_count) != kCGErrorSuccess)
-		return;
+		return 0;
 
-	for (int i = 0; i < count; i++) {
-		if (!sinks[i].readable)
-			continue;
-		for (CGDisplayCount j = 0; j < id_count; j++) {
-			if (CGDisplaySerialNumber(ids[j]) == sinks[i].serial &&
-			    CGDisplayModelNumber(ids[j]) == sinks[i].model &&
-			    CGDisplayVendorNumber(ids[j]) == sinks[i].vendor) {
-				sinks[i].display_id = ids[j];
-				break;
-			}
-		}
-	}
+	for (CGDisplayCount i = 0; i < id_count; i++)
+		if (CGDisplaySerialNumber(ids[i]) == serial &&
+		    CGDisplayModelNumber(ids[i]) == model &&
+		    CGDisplayVendorNumber(ids[i]) == vendor)
+			found = ids[i];
+
+	return found;
+}
+
+static void match_display_ids(ddc_display *sinks, int count)
+{
+	for (int i = 0; i < count; i++)
+		if (sinks[i].readable)
+			sinks[i].display_id = cg_id_for(sinks[i].vendor, sinks[i].model, sinks[i].serial);
 }
 
 static int build_slots(void)
@@ -497,6 +501,37 @@ int ddc_set_brightness(uint32_t display_id, float value)
 	if (!load_display_services() || !ds_set)
 		return -1;
 	return ds_set(display_id, value);
+}
+
+// ddc_relink re-resolves the CoreGraphics id of a slot after an override changed
+// the identity macOS sees. The panel keeps its serial, so it stays findable.
+// 0 on success, 1 while macOS has not published it yet.
+int ddc_relink(uint32_t display_id, uint32_t *out)
+{
+	slot *s = find_slot(display_id);
+	if (!s || !s->readable)
+		return -3;
+
+	IOAVServiceRef service = slot_service(s);
+	if (!service)
+		return -1;
+
+	uint8_t edid[DDC_EDID_LEN];
+	if (read_edid(service, edid) != 0)
+		return 1;
+
+	s->vendor = (uint16_t)((edid[8] << 8) | edid[9]);
+	s->model = (uint16_t)(edid[10] | (edid[11] << 8));
+	s->serial = (uint32_t)edid[12] | ((uint32_t)edid[13] << 8) |
+		    ((uint32_t)edid[14] << 16) | ((uint32_t)edid[15] << 24);
+
+	uint32_t id = cg_id_for(s->vendor, s->model, s->serial);
+	if (!id)
+		return 1;
+
+	s->display_id = id;
+	*out = id;
+	return 0;
 }
 
 // ddc_clear_edid drops the override and makes macOS read the panel again.

@@ -7,8 +7,9 @@ Written in Go with a small C cgo shim.
 ## How it works
 
 1. Replaces the EDID that macOS reads through the private `IOAVServiceSetVirtualEDIDMode` API. The replacement takes an Apple vendor code (`0x0610`) and an Apple product code from a profile. All other panel data stays, including timings, name, and serial. macOS then provides a native brightness slider and brightness-key controls.
-2. macOS tracks brightness but cannot send it to the non-Apple panel. The `brightd` daemon reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
-3. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies the profile built for that panel.
+2. macOS re-enumerates the display under the new identity, which gives it a new CoreGraphics display ID. `brightd` follows the panel to the new ID by its serial, so it keeps reaching the right display.
+3. macOS tracks brightness but cannot send it to the non-Apple panel. `brightd` reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
+4. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies the profile built for that panel.
 
 ## Supported panels
 
@@ -97,6 +98,13 @@ brightd -edid <file>
 - Controls one display at a time.
 - If the override succeeds but the daemon stops, the slider moves but panel brightness does not change.
 - On a panel the spoof does not suit, the display can lose signal. The daemon then drops the spoof, remembers that serial, and leaves the panel native, so it keeps working without brightness.
+
+## What the log says
+
+- `applied <profile>` then `luminance N of M` — working.
+- `brightness control but no DDC reply` — the override worked, but the panel does not answer DDC/CI. Check `Others → DDC/CI → On` in the monitor menu and the cable.
+- `<profile> did not take, dropping it` — macOS gave no brightness control within 10 seconds. The next profile for that panel is tried.
+- `no profile for 10ac:xxxx` — the panel has no profile. Send that line to add one.
 
 ## Restore
 

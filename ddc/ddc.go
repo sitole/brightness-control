@@ -23,6 +23,7 @@ var (
 	ErrTransport    = errors.New("ddc communication failure")
 	ErrNoValidReply = errors.New("no valid reply")
 	ErrNotApplied   = errors.New("display stack still reports the old EDID")
+	ErrNotLinked    = errors.New("display has not come back yet")
 )
 
 const (
@@ -161,6 +162,23 @@ func SetBrightness(displayID uint32, value float32) error {
 		return fmt.Errorf("DisplayServicesSetBrightness: %d", int(rc))
 	}
 	return nil
+}
+
+// Relink re-resolves the display id after an override changed the identity macOS
+// sees, and returns the new id. macOS re-enumerates the display under a new
+// CoreGraphics id, so the id from before the override stops resolving.
+func Relink(displayID uint32) (uint32, error) {
+	var id C.uint32_t
+	switch rc := C.ddc_relink(C.uint32_t(displayID), &id); rc {
+	case 0:
+		return uint32(id), nil
+	case 1:
+		return 0, ErrNotLinked
+	case -3:
+		return 0, ErrNoDisplay
+	default:
+		return 0, ErrTransport
+	}
 }
 
 // ClearEDID drops the override.
