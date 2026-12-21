@@ -12,7 +12,7 @@ typedef CFTypeRef IOAVServiceRef;
 extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
 extern IOReturn IOAVServiceReadI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
 extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t length);
-extern IOReturn IOAVServiceSetVirtualEDIDMode(IOAVServiceRef service, uint32_t mode, void *edid);
+extern IOReturn IOAVServiceSetVirtualEDIDMode(IOAVServiceRef service, uint32_t mode, CFDataRef edid);
 
 #define DDC_CHIP_ADDRESS 0x37
 #define DDC_CHIP_ADDRESS_MCDP29XX 0xB7
@@ -395,8 +395,23 @@ int ddc_set_edid(uint32_t display_id, uint8_t *edid, int len)
 	if (!service)
 		return -1;
 
-	IOReturn err = IOAVServiceSetVirtualEDIDMode(service, 1, edid);
-	return err ? (int)err : 0;
+	// The API takes CFData and reads it during the call, but it is cheap to
+	// hold one reference and drop it on the next apply.
+	static CFDataRef held;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, edid, len);
+	if (!data)
+		return -1;
+
+	IOReturn err = IOAVServiceSetVirtualEDIDMode(service, 1, data);
+	if (err) {
+		CFRelease(data);
+		return (int)err;
+	}
+
+	if (held)
+		CFRelease(held);
+	held = data;
+	return 0;
 }
 
 // ddc_clear_edid drops the override and makes macOS read the panel again.
