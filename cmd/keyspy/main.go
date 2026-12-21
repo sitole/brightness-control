@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"time"
 )
 
 func main() {
@@ -28,9 +29,24 @@ func main() {
 	runtime.LockOSThread()
 
 	if C.tap_trusted(0) != 0 {
-		fmt.Fprintln(os.Stderr, "not trusted: granting now, then run this again")
+		fmt.Fprintln(os.Stderr, "not trusted by this signature")
+		fmt.Fprintln(os.Stderr, "System Settings -> Privacy & Security -> System & App Protection Override")
+		fmt.Fprintln(os.Stderr, "switch keyspy on, waiting 60s")
 		C.tap_trusted(1)
-		os.Exit(1)
+		for i := 0; ; i++ {
+			time.Sleep(time.Second)
+			if C.tap_trusted(0) == 0 {
+				fmt.Fprintln(os.Stderr, "granted")
+				break
+			}
+			if i >= 59 {
+				fmt.Fprintln(os.Stderr, "still not granted")
+				os.Exit(1)
+			}
+			if i%10 == 9 {
+				fmt.Fprintf(os.Stderr, "%ds\n", 60-i-1)
+			}
+		}
 	}
 
 	fmt.Printf("listening %ds, press keys now\n", seconds)

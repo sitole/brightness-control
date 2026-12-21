@@ -4,6 +4,7 @@
 set -e
 
 name=ddc-dev
+pass=ddc-dev
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
@@ -12,13 +13,22 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
 	-addext "extendedKeyUsage=codeSigning" \
 	-addext "basicConstraints=critical,CA:false" 2>/dev/null
 
-openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" \
-	-name "$name" -out "$dir/id.p12" -passout pass:
+# The legacy Security importer rejects the modern PKCS12 MAC, so try the oldest
+# encoding the local openssl can write before falling back.
+export_p12() {
+	openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" \
+		-name "$name" -out "$dir/id.p12" -passout "pass:$pass" "$@" 2>/dev/null
+}
 
-security import "$dir/id.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P '' -T /usr/bin/codesign
+export_p12 -legacy || export_p12 -macalg sha1 || export_p12 || {
+	echo 'could not build a PKCS12 the keychain accepts'
+	exit 1
+}
 
-# Best effort: user-domain trust. Signing works without it, verification of the
-# resulting binary does not.
+# -A lets codesign reach the key without a dialog on every build.
+security import "$dir/id.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$pass" -T /usr/bin/codesign -A
+
+# Best effort: user-domain trust. Signing works without it, verifying does not.
 security add-trusted-cert -r trustRoot -k "$HOME/Library/Keychains/login.keychain-db" \
 	"$dir/cert.pem" >/dev/null 2>&1 || echo "trust not set, signing still works"
 
