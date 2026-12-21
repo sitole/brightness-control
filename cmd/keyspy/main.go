@@ -40,8 +40,8 @@ func main() {
 				break
 			}
 			if i >= 59 {
-				fmt.Fprintln(os.Stderr, "still not granted")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "still not granted, trying the tap anyway")
+				break
 			}
 			if i%10 == 9 {
 				fmt.Fprintf(os.Stderr, "%ds\n", 60-i-1)
