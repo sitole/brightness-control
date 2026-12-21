@@ -35,7 +35,7 @@ type Handler func(Event) bool
 var handler Handler
 
 //export goKeyEvent
-func goKeyEvent(kind, code C.uint32_t, down, flags C.int32_t) C.int {
+func goKeyEvent(kind, code C.uint32_t, down C.int32_t, flags C.uint32_t) C.int {
 	if handler == nil {
 		return 0
 	}
