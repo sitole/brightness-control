@@ -67,7 +67,7 @@ brightd -edid <file>
 - `ddc/ddc.go` — Go bindings.
 - `edid/parse.go` — EDID file validation.
 - `edid/patch.go` — identity rewrite and checksum repair.
-- `profiles/` — EDID profiles.
+- `profiles/` — EDID profiles: `dell-s2725qc-as-xdr.txt` (XDR identity) and `dell-as-color-lcd.txt` (plain Apple panel identity, no timing overrides).
 - `cmd/brightd` — daemon.
 - `main.go` — CLI.
 - `scripts/` — certificate setup and agent installation.
