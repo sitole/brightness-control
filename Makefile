@@ -31,9 +31,7 @@ spike-ent:
 
 # One-time: stable signing identity so permission grants survive rebuilds.
 cert:
-	@security find-identity -v -p codesigning | grep -q '"ddc-dev"' \
-		&& echo 'identity ddc-dev already exists' \
-		|| sh scripts/dev-cert.sh
+	sh scripts/dev-cert.sh
 
 # Event tap needs the accessibility grant, which drops when the signature
 # changes, so run make cert once and keep the identity stable.
