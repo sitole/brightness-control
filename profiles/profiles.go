@@ -24,6 +24,9 @@ type Profile struct {
 	Native edid.PanelSet
 	Target edid.Panel
 	Image  []byte
+	// Full profiles are applied as they are. The rest contribute only their
+	// identity to a patch of the panel's own EDID, which keeps its timings.
+	Full bool
 }
 
 // For returns the profiles built for a panel, in file name order. An empty slice
@@ -60,7 +63,7 @@ func All() ([]Profile, error) {
 		if err != nil {
 			return nil, err
 		}
-		image, native, err := edid.Parse(raw)
+		image, native, full, err := edid.Parse(raw)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -73,6 +76,7 @@ func All() ([]Profile, error) {
 			Native: native,
 			Target: edid.Panel{Vendor: targetVendor, Product: targetProduct},
 			Image:  image,
+			Full:   full,
 		})
 	}
 	return out, nil

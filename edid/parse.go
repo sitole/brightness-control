@@ -29,12 +29,13 @@ func (s PanelSet) Matches(vendor, product uint16) bool {
 }
 
 // Parse accepts a raw binary EDID image or the same bytes as hex text. A header
-// line `native vvpp[,vvpp...]` names the panels the image belongs to, and `#`
-// starts a comment; both are optional outside profiles.
-func Parse(raw []byte) (image []byte, native PanelSet, err error) {
+// line `native vvpp[,vvpp...]` names the panels the image belongs to, `full` says
+// to apply the image as it is instead of only its identity, and `#` starts a
+// comment. All three are optional outside profiles.
+func Parse(raw []byte) (image []byte, native PanelSet, full bool, err error) {
 	if len(raw) >= 8 && raw[0] == 0 && raw[1] == 0xff && raw[2] == 0xff {
 		image, err = validate(raw)
-		return image, nil, err
+		return image, nil, false, err
 	}
 
 	var body strings.Builder
@@ -43,10 +44,12 @@ func Parse(raw []byte) (image []byte, native PanelSet, err error) {
 		switch {
 		case line == "":
 		case strings.HasPrefix(line, "#"):
+		case line == "full":
+			full = true
 		case strings.HasPrefix(line, "native "):
 			native, err = parsePanels(strings.TrimPrefix(line, "native "))
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 		default:
 			body.WriteString(line)
@@ -55,7 +58,7 @@ func Parse(raw []byte) (image []byte, native PanelSet, err error) {
 	}
 
 	image, err = ParseHex(body.String())
-	return image, native, err
+	return image, native, full, err
 }
 
 func parsePanels(s string) (PanelSet, error) {

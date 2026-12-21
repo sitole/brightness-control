@@ -17,6 +17,9 @@ func TestEveryProfileIsBuiltForAPanel(t *testing.T) {
 		if p.Target.Vendor != 0x0610 {
 			t.Fatalf("%s target vendor %04x", p.File, p.Target.Vendor)
 		}
+		if p.Full && (p.Target.Product != 0xae42 || len(p.Image) < 256) {
+			t.Fatalf("%s is not a usable full image", p.File)
+		}
 	}
 }
 
@@ -51,8 +54,8 @@ func TestForMatchesEveryRevisionOfAModel(t *testing.T) {
 		if len(hit) != 2 {
 			t.Fatalf("%04x: got %d profiles", product, len(hit))
 		}
-		if hit[0].Target.Product != 0xae42 {
-			t.Fatalf("%04x: first profile is %s", product, hit[0].File)
+		if hit[0].Target.Product != 0xae42 || !hit[0].Full {
+			t.Fatalf("%04x: first profile is %s, full %v", product, hit[0].File, hit[0].Full)
 		}
 	}
 }

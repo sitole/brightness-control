@@ -170,7 +170,7 @@ func findProfile(arg string) (profiles.Profile, error) {
 	if err != nil {
 		return profiles.Profile{}, err
 	}
-	image, native, err := edid.Parse(raw)
+	image, native, full, err := edid.Parse(raw)
 	if err != nil {
 		return profiles.Profile{}, fmt.Errorf("%s: %w", arg, err)
 	}
@@ -180,6 +180,7 @@ func findProfile(arg string) (profiles.Profile, error) {
 		Native: native,
 		Target: edid.Panel{Vendor: vendor, Product: product},
 		Image:  image,
+		Full:   full,
 	}, nil
 }
 
@@ -212,10 +213,13 @@ func applyEDID(displayID uint32, args []string) {
 		fail("%s is not built for this panel (%04x:%04x)", profile.File, vendor, product)
 	}
 
-	patched, err := edid.Patch(live, profile.Target.Vendor, profile.Target.Product)
-	must(err)
+	image := profile.Image
+	if !profile.Full {
+		image, err = edid.Patch(live, profile.Target.Vendor, profile.Target.Product)
+		must(err)
+	}
 
-	if err := ddc.SetEDID(displayID, patched); errors.Is(err, ddc.ErrNotApplied) {
+	if err := ddc.SetEDID(displayID, image); errors.Is(err, ddc.ErrNotApplied) {
 		fmt.Println("applied, but macOS still answers with the panel EDID")
 	} else {
 		must(err)

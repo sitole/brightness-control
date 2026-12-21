@@ -56,9 +56,12 @@ func TestParseRejectsBlockCountBelowBlocks(t *testing.T) {
 }
 
 func TestParseReadsNativePanels(t *testing.T) {
-	image, native, err := Parse([]byte("native 10ac:a1ce, 10ac:a1d0\n" + hex(parse(t, dell))))
+	image, native, full, err := Parse([]byte("native 10ac:a1ce, 10ac:a1d0\n" + hex(parse(t, dell))))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
+	}
+	if full {
+		t.Fatal("image taken as full")
 	}
 	if len(image) != 256 {
 		t.Fatalf("body lost, got %d bytes", len(image))
@@ -68,6 +71,19 @@ func TestParseReadsNativePanels(t *testing.T) {
 	}
 	if native.Matches(0x10ac, 0xa272) {
 		t.Fatal("foreign code matched")
+	}
+}
+
+func TestParseReadsFullMarker(t *testing.T) {
+	image, _, full, err := Parse([]byte("full\n" + hex(parse(t, dell))))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !full {
+		t.Fatal("marker not read")
+	}
+	if len(image) != 256 {
+		t.Fatalf("body lost, got %d bytes", len(image))
 	}
 }
 

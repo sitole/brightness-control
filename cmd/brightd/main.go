@@ -142,17 +142,18 @@ func load(path string) error {
 	if err != nil {
 		return err
 	}
-	image, native, err := edid.Parse(raw)
+	image, native, full, err := edid.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	vendor, product := edid.Identity(image)
 	custom = &profiles.Profile{
 		File:   path,
+		Native: native,
 		Target: edid.Panel{Vendor: vendor, Product: product},
 		Image:  image,
+		Full:   full,
 	}
-	custom.Native = native
 	return nil
 }
 
@@ -244,11 +245,15 @@ func read() ([]byte, uint16, uint16, error) {
 	return live, vendor, product, nil
 }
 
-// apply patches the panel's own EDID with the profile identity and keeps the
-// panel's timings, name and serial.
+// apply presents the panel with the profile. A full profile brings its own
+// timings; otherwise only the identity is patched in and the panel keeps its own
+// timings, name and serial.
 func apply(live []byte, p profiles.Profile) error {
 	if vendor, product := edid.Identity(live); vendor == p.Target.Vendor && product == p.Target.Product {
 		return nil
+	}
+	if p.Full {
+		return ddc.SetEDID(display, p.Image)
 	}
 	patched, err := edid.Patch(live, p.Target.Vendor, p.Target.Product)
 	if err != nil {
