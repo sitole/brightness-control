@@ -51,11 +51,13 @@ func TestForMatchesEveryRevisionOfAModel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("for %04x: %v", product, err)
 		}
-		if len(hit) != 2 {
+		// The XDR identity turns the picture green on this model, so the only
+		// profile is the plain one.
+		if len(hit) != 1 {
 			t.Fatalf("%04x: got %d profiles", product, len(hit))
 		}
-		if hit[0].Target.Product != 0xae42 || !hit[0].Full {
-			t.Fatalf("%04x: first profile is %s, full %v", product, hit[0].File, hit[0].Full)
+		if hit[0].Target.Product != 0x9c01 || hit[0].Full {
+			t.Fatalf("%04x: got %s, full %v", product, hit[0].File, hit[0].Full)
 		}
 	}
 }

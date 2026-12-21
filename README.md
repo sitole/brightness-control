@@ -15,10 +15,15 @@ Written in Go with a small C cgo shim.
 
 Profiles are compiled into the binary and selected by the panel's own vendor and product codes. A panel with no profile is left native: it keeps working, without brightness.
 
-- `10ac-a272-1-xdr.txt` — Dell S2725QC, Pro Display XDR identity.
+- `10ac-a272-1-xdr.txt` — Dell S2725QC, Pro Display XDR identity. Proven.
 - `10ac-a272-2-lcd.txt` — Dell S2725QC, plain Apple panel identity, no timing overrides.
-- `10ac-a1ce-1-xdr.txt` — Dell S2722QC, all known product codes, full Pro Display XDR EDID.
-- `10ac-a1ce-2-lcd.txt` — Dell S2722QC, plain Apple panel identity. macOS accepts it and re-enumerates the panel, but grants no brightness control, so it is a fallback only.
+- `10ac-a1ce-1-lcd.txt` — Dell S2722QC, all known product codes, plain Apple panel identity.
+
+Keep the XDR identity to the models it is proven on. On the S2722QC the XDR
+identity comes back without brightness control and the picture turns green, both
+with the identity alone and with the whole XDR EDID, so that model only gets the
+plain identity. Other models get the plain identity as well: it never spoils the
+picture, even when macOS grants no brightness control for it.
 
 The profiles built for a panel are tried in file name order. When one does not give the panel a brightness control, it is dropped and the next is tried. When all fail, the override is removed and the panel is left native. A failed panel is remembered until the daemon restarts.
 
