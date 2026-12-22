@@ -6,23 +6,56 @@ Written in Go with a small C cgo shim.
 
 ## How it works
 
-1. Replaces the EDID that macOS reads through the private `IOAVServiceSetVirtualEDIDMode` API. The replacement takes an Apple vendor code (`0x0610`) and an Apple product code from a profile. All other panel data stays, including timings, name, and serial. macOS then provides a native brightness slider and brightness-key controls.
-2. macOS re-enumerates the display under the new identity, which gives it a new CoreGraphics display ID. `brightd` follows the panel to the new ID by its serial, so it keeps reaching the right display.
-3. macOS tracks brightness but cannot send it to the non-Apple panel. `brightd` reads that value through the private DisplayServices framework. It writes the value to the panel through DDC/CI VCP `0x10`.
-4. Sleep, unplugging, and reboot remove the override. `brightd` notices that the panel no longer answers with the Apple vendor code and reapplies the profile built for that panel.
+```mermaid
+sequenceDiagram
+    participant D as brightd
+    participant M as macOS
+    participant P as Physical monitor
 
-### Rendering and power
+    D->>P: Read EDID (monitor identity and capabilities)
+    D->>M: Apply an Apple display identity
+    M->>M: Re-detect the same monitor and enable native brightness controls
+    D->>M: Find the monitor under its new display ID
+    D->>P: Read current and maximum hardware brightness
+    Note over M: Control Center, System Settings, or keys change the target
+    loop About every 100 ms
+        D->>M: Read target via DisplayServices
+        opt Rounded hardware level differs from the last known level
+            D->>P: Set hardware brightness via DDC/CI (VCP 0x10)
+        end
+    end
+```
 
-The EDID override changes the identity of the same physical monitor. It does
-not create a second display for macOS to render.
+`brightd` uses the private `IOAVServiceSetVirtualEDIDMode` API to override
+what macOS reads. The bundled profiles replace the four vendor and product
+bytes with an Apple identity (`0x0610` plus a product code) and fix the EDID
+checksum. The monitor keeps its timings, name, and serial. macOS assigns a new
+CoreGraphics display ID; `brightd` uses the panel's serial to find it again.
 
-macOS handles the brightness slider and keys and stores the target brightness.
-While mirroring, `brightd` reads that target through DisplayServices about 10
-times per second and sends a DDC/CI write when the panel needs a new brightness
-value.
+macOS owns the slider and brightness keys. `brightd` reads the target from
+the private DisplayServices framework, multiplies it by the monitor's
+reported maximum, and rounds to the nearest hardware level. For example,
+`0.62` becomes `62` on a monitor with a maximum of `100`. No keyboard hook
+or Accessibility grant is needed.
 
-Polling overhead has not been measured. Power use can still change if the
-override changes the selected refresh rate or HDR behavior.
+If the override is lost after sleep, unplugging, or reboot, `brightd`
+reapplies the panel's profile when it finds the display again.
+
+### Runtime cost
+
+One background process controls one external display. The EDID override
+changes the identity of the same physical monitor, so there is no extra
+display or rendering pass.
+
+| State | Work |
+| --- | --- |
+| Brightness unchanged | About 10 local macOS brightness checks per second. No DDC traffic in the steady-state loop. |
+| Brightness changing | DDC/CI writes only when the rounded hardware level differs from the last known level. Several slider positions can map to the same level. |
+| Connecting or waking | The daemon may reapply the override and wait for macOS to publish the display again. A failed override is cleared before trying the next profile. |
+
+CPU, memory, and battery impact have not been measured. The Apple identity
+can still change the refresh rate or HDR behavior macOS selects, which can
+affect power use.
 
 ## Supported panels
 
