@@ -68,14 +68,48 @@ Profiles are compiled into the binary and selected by the panel's own vendor and
 Keep the XDR identity to the models it is proven on. On the S2722QC the XDR
 identity comes back without brightness control and the picture turns green, both
 with the identity alone and with the whole XDR EDID, so that model only gets the
-plain identity. Other models get the plain identity as well: it never spoils the
-picture, even when macOS grants no brightness control for it.
+plain identity. Start with the plain identity when testing a new model.
 
 The profiles built for a panel are tried in file name order. When one does not give the panel a brightness control, it is dropped and the next is tried. When all fail, the override is removed and the panel is left native. A failed panel is remembered until the daemon restarts.
 
 A profile holds an EDID image and a `native` line. By default only the four identity bytes are taken from the image and patched into the panel's own EDID, so the panel keeps its timings, name and serial. A profile with a `full` line is applied as it is, timings included; use that when the panel needs more than an identity.
 
-To add a panel, copy a profile, set the `native` line to the panel's codes, put an identity or a whole EDID in it, and rebuild. `ddcbright identity` prints the codes the panel answers with.
+### Add your monitor
+
+Every `profiles/*.txt` file is embedded in `brightd` and `ddcbright` at build
+time. To add a model, submit a tested profile file. No Go code changes are needed.
+
+1. Connect only the external monitor you want to test. If `brightd` is running,
+   stop it first. For the installed login agent, run
+   `launchctl bootout "gui/$(id -u)/com.sitole.ddcbright"`.
+   From the repository directory, run:
+
+   ```sh
+   make sign daemon
+   ./ddcbright edid-clear
+   ./ddcbright identity
+   ./ddcbright get luminance
+   ```
+
+   Use the vendor and product codes on the `DCP` line, without `0x`. If
+   `get luminance` fails, check DDC/CI and the cable before testing a profile.
+2. Copy [`profiles/10ac-a1ce-1-lcd.txt`](profiles/10ac-a1ce-1-lcd.txt) to
+   `profiles/<vendor>-<product>-1-lcd.txt`. Update the model name in the first
+   line and replace the `native` line with your `vendor:product` pair. Keep the
+   hex image unchanged: it supplies the plain Apple identity. List multiple
+   pairs separated by commas only if you have tested those revisions.
+3. Run `go test ./edid ./profiles` to validate the file. Then test it on the
+   monitor with `./brightd -edid profiles/<vendor>-<product>-1-lcd.txt`. Replace
+   the placeholders with your actual codes. Check that the picture looks normal,
+   the macOS slider and brightness keys both change the backlight, and brightness
+   still works after sleep and wake.
+4. Stop the test with `Ctrl-C` and run `./ddcbright edid-clear`. If the screen
+   loses signal and you cannot run the command, stop the daemon and unplug the
+   display to clear the override. If you paused the installed agent, `make install`
+   rebuilds it with the profiles in your checkout and starts it again.
+
+Open a pull request with the profile file. Include the monitor model, vendor
+and product IDs, macOS version, connection type, and what worked in step 3.
 
 ## Requirements
 
