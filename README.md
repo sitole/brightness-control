@@ -80,17 +80,38 @@ To add a panel, copy a profile, set the `native` line to the panel's codes, put 
 ## Requirements
 
 - Apple Silicon and macOS.
-- Go 1.23 or later.
-- Command Line Tools: `xcode-select --install`.
 - An external display that answers DDC/CI.
 - Set `Others → DDC/CI → On` in the monitor menu.
 - Use a direct USB-C or DisplayPort cable. Hubs, MST, and DisplayLink can silently drop the DDC channel.
 - Leave HDR off. HDR content locks the monitor's brightness register.
 - No paid Apple Developer account, entitlement, Accessibility grant, or TCC permission is required.
 
+## Install from a release
+
+Download `brightness-control-darwin-arm64.tar.gz` and its `.sha256` file from
+[GitHub Releases](https://github.com/sitole/brightness-control/releases). In
+the download directory, run:
+
+```sh
+shasum -a 256 -c brightness-control-darwin-arm64.tar.gz.sha256 &&
+  tar -xzf brightness-control-darwin-arm64.tar.gz &&
+  cd brightness-control-darwin-arm64 &&
+  bash scripts/install-agent.sh
+```
+
+The archive includes `./ddcbright` for manual commands. To uninstall the agent,
+run `bash scripts/uninstall-agent.sh` from the unpacked directory.
+
+An ad-hoc signature is enough for a locally built `brightd` to run as a login
+agent. Release binaries have the same kind of signature, but they are not
+notarized. If Gatekeeper blocks the downloaded `brightd`, build from source
+below. Developer ID signing and notarization for distribution require a paid
+Apple Developer Program membership.
+
 ## Build targets
 
-Run these commands from the repository directory:
+Building from source requires Go 1.23 or later and the macOS Command Line Tools
+(`xcode-select --install`). Run these commands from the repository directory:
 
 - `make sign` — build and ad-hoc sign the CLI.
 - `make daemon` — build and sign `brightd`.
@@ -105,6 +126,19 @@ Run these commands from the repository directory:
 - Signed daemon: `~/Library/Application Support/ddcbright/`.
 - LaunchAgent: `~/Library/LaunchAgents/com.sitole.ddcbright.plist`.
 - Log: `~/Library/Logs/ddcbright.log`.
+
+## Publish a release
+
+After testing on a supported monitor, tag a commit on `main` and push the tag:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow builds on Apple Silicon, runs the tests, verifies both binaries,
+and publishes the archive and checksum. Pull requests run the same build
+without publishing a release.
 
 ## Usage
 
